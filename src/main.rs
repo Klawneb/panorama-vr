@@ -28,15 +28,16 @@ const ID_WRIST: usize = 13;
 const ID_SWITCH: usize = 20;
 const ROW: i32 = 36;
 /// Label, setting, slider range, and what one slider step is worth.
-const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 11] = [
+const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 12] = [
     (w!("Curve"), Knob::Arc, 0, 100, MAX_ARC / 100.0),
     (w!("Size"), Knob::Width, 30, 600, 0.01),
+    (w!("Opacity"), Knob::Opacity, 10, 100, 0.01),
     (w!("Glide"), Knob::Glide, 5, 80, 0.01),
     (w!("Keep level"), Knob::Level, 0, 30, 1.0),
     (w!("Face me"), Knob::Face, 0, 45, 1.0),
     (w!("Laser"), Knob::Laser, 0, 100, 0.01),
     (w!("Cursor size"), Knob::Cursor, 50, 250, 0.01),
-    (w!("Key opacity"), Knob::Opacity, 20, 100, 0.01),
+    (w!("Key opacity"), Knob::KeyOpacity, 20, 100, 0.01),
     (w!("Key sound"), Knob::Sound, 0, 100, 0.01),
     (w!("Vibration"), Knob::Buzz, 0, 100, 0.01),
     (w!("Wrist twist"), Knob::WristAngle, 15, 90, 1.0),
@@ -226,7 +227,7 @@ fn create_panel(commands: Sender<Command>, stats: Arc<Mutex<stats::Stats>>, view
             ..Default::default()
         });
         let window = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Panorama"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            CW_USEDEFAULT, CW_USEDEFAULT, 640, 648, None, None, Some(hinst), None)?;
+            CW_USEDEFAULT, CW_USEDEFAULT, 640, 684, None, None, Some(hinst), None)?;
         let font = GetStockObject(DEFAULT_GUI_FONT);
         let child = |class: PCWSTR, text: PCWSTR, style: i32, x: i32, y: i32, cx: i32, id: usize| -> windows::core::Result<HWND> {
             let h = CreateWindowExW(WINDOW_EX_STYLE(0), class, text, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style as u32), x, y, cx, 30,

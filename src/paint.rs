@@ -241,6 +241,30 @@ impl Kit {
                 let rect = D2D_RECT_F { left: cx - w2, top: cy - h2, right: cx + w2, bottom: cy + h2 };
                 unsafe { self.context.DrawBitmap(picture, Some(&rect), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
             }
+            // A curved screen from the front: its sides are nearer, so they're taller.
+            Icon::Curve => {
+                let (cx, cy) = (x + w / 2.0, y + h / 2.0 - 1.5);
+                for i in -34..=34 {
+                    let across = i as f32 / 34.0;
+                    let tall = 8.0 + 5.0 * across * across;
+                    for up in [-tall, tall] {
+                        self.tile([cx + across * 17.0 - 1.4, cy + up - 1.4, 2.8, 2.8], 1.4, ink);
+                    }
+                }
+                for side in [-17.0, 17.0] {
+                    self.tile([cx + side - 1.4, cy - 14.4, 2.8, 28.8], 1.4, ink);
+                }
+            }
+            // A screen with the squares that stand for see-through in picture editors, over half of it.
+            Icon::Opacity => {
+                let (left, top) = (x + w / 2.0 - 18.0, y + h / 2.0 - 15.0);
+                for [x, y, w, h] in [[0.0, 0.0, 36.0, 2.8], [0.0, 24.2, 36.0, 2.8], [0.0, 0.0, 2.8, 27.0], [33.2, 0.0, 2.8, 27.0]] {
+                    self.tile([left + x, top + y, w, h], 1.4, ink);
+                }
+                for i in (0..12).filter(|i| (i / 3 + i % 3) % 2 == 0) {
+                    self.tile([left + 17.6 + (i % 3) as f32 * 5.2, top + 2.8 + (i / 3) as f32 * 5.35, 5.2, 5.35], 0.0, ink);
+                }
+            }
             // A curved screen and someone in the middle of it, from above.
             Icon::Wrap => {
                 let (cx, cy) = (x + w / 2.0, y + h / 2.0 + 6.0);
@@ -477,6 +501,10 @@ impl Painter {
                         }
                     }
                     Look::Thumb => p.tile(rect, w / 2.0, HOVER),
+                    Look::Popup => {
+                        p.tile(rect, ROUND, EDGE);
+                        p.tile([x + LINE, y + LINE, w - LINE * 2.0, h - LINE * 2.0], ROUND - LINE, KEY);
+                    }
                     Look::Slider(v) => {
                         p.tile(rect, ROUND, if hover { HOVER } else { KEY });
                         let words = [inside[0], y + 6.0, inside[2], h * 0.6];

@@ -1,5 +1,5 @@
 //! Buttons, sliders and switches: what they are and how pointing at them works. No SteamVR or Windows calls.
-use crate::settings::{Knob, Part, Settings, Switch};
+use crate::settings::{Knob, Part, SavedScreen, Settings, Switch};
 use glam::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +16,8 @@ pub enum Action {
     /// Show one of them, by its place in the list.
     Choose(usize),
     Settings,
+    /// Show or hide a slider beside the button. The menu sees to it.
+    Pop(Knob),
     Wrap,
     /// Turn a screen to face the viewer.
     Face,
@@ -31,7 +33,9 @@ pub enum Action {
 pub enum Icon {
     /// From Windows' icon font.
     Glyph(char),
+    Curve,
     Wrap,
+    Opacity,
     /// An app's own, by the number `Kit::keep_picture` was given.
     Picture(usize),
 }
@@ -55,6 +59,8 @@ pub enum Look {
     Arrow(f32),
     /// 0 to 1.
     Slider(f32),
+    /// What a slider sits on when it's popped out beside a menu.
+    Popup,
     Switch(bool),
     Check { icon: Icon, on: bool },
     /// Drags the item after it, and itself, up and down between the places that other handles are.
@@ -111,6 +117,8 @@ pub struct Menu {
     rest: [f32; 2],
     /// The button whose text is showing beside it.
     pub tip: Option<usize>,
+    /// The slider that's showing beside its button, and how many seconds it has left if nothing points at it.
+    pub popup: Option<(Knob, f32)>,
     pub dirty: bool,
 }
 
@@ -136,7 +144,7 @@ impl Menu {
     fn solid(&self, p: Vec2) -> bool {
         // Whatever has slid off the edge is behind something else.
         let there = p.cmpge(Vec2::ZERO).all() && p.cmplt(Vec2::from(self.size)).all();
-        there && (inside(self.back, p) || self.items.iter().any(|i| matches!(i.look, Look::Arrow(_)) && inside(i.rect, p)))
+        there && (inside(self.back, p) || self.items.iter().any(|i| matches!(i.look, Look::Arrow(_) | Look::Popup) && inside(i.rect, p)))
     }
 
     /// Call every frame for a menu that slides.
@@ -150,17 +158,29 @@ impl Menu {
         self.out * self.out * (3.0 - 2.0 * self.out)
     }
 
-    /// Call every frame, after `step`, for a menu with buttons that only have icons.
+    /// Call every frame, after `step`, for a menu with things that come and go by themselves.
     pub fn wait(&mut self, dt: f32) {
+        let action = |h: usize| self.hover[h].and_then(|i| self.items.get(i)).and_then(|i| i.action);
+        self.popup = self.popup.and_then(|(knob, left)| {
+            let near = self.sliding() || (0..2).any(|h| matches!(action(h), Some(Action::Pop(k) | Action::Set(k)) if k == knob));
+            let left = if near { POPUP_SECONDS } else { left - dt };
+            (left > 0.0).then_some((knob, left))
+        });
         self.rest = self.rest.map(|r| r + dt);
         let waited = |h: usize| self.hover[h].filter(|i| self.rest[h] >= TIP_SECONDS && self.items.get(*i).is_some_and(|i| matches!(i.look, Look::Bare { .. })));
-        let tip = waited(0).or(waited(1));
+        // They'd be in the same place.
+        let tip = waited(0).or(waited(1)).filter(|_| self.popup.is_none());
         self.dirty |= tip != self.tip;
         self.tip = tip;
     }
 
     pub fn holding(&self, hand: usize) -> bool {
         self.held[hand].is_some()
+    }
+
+    /// Whether a hand is dragging a slider.
+    fn sliding(&self) -> bool {
+        self.held.iter().flatten().any(|i| self.items.get(*i).is_some_and(|i| matches!(i.look, Look::Slider(_))))
     }
 
     pub fn is_down(&self, item: usize) -> bool {
@@ -171,7 +191,8 @@ impl Menu {
         if !self.solid(p) {
             return None;
         }
-        self.items.iter().position(|i| {
+        // Later ones are drawn over earlier ones.
+        self.items.iter().rposition(|i| {
             let there = !matches!(i.look, Look::Choice { .. }) || inside(LIST, p);
             there && i.action.is_some() && inside(i.rect, p)
         })
@@ -233,6 +254,13 @@ impl Menu {
                     self.drag = Some(Drag { hand, item: i, grip: p.y - item.rect[1], top: item.rect[1] });
                 } else if !matches!(item.look, Look::Slider(_)) {
                     clicked = item.action.map(Event::Click);
+                    // Using anything else puts it away, but not out of the other hand.
+                    if !self.sliding() {
+                        self.popup = match item.action {
+                            Some(Action::Pop(k)) if self.popup.is_none_or(|p| p.0 != k) => Some((k, POPUP_SECONDS)),
+                            _ => None,
+                        };
+                    }
                 }
                 self.held[hand] = over;
                 // They know what it does, so not until they come back to it.
@@ -260,7 +288,7 @@ impl Menu {
 
     pub fn cancel(&mut self) {
         self.dirty |= self.hover != [None; 2] || self.held != [None; 2] || self.tip.is_some();
-        (self.rest, self.tip, self.drag) = ([0.0; 2], None, None);
+        (self.rest, self.tip, self.popup, self.drag) = ([0.0; 2], None, None, None);
         (self.hover, self.held, self.was) = ([None; 2], [None; 2], [true; 2]);
     }
 }
@@ -301,11 +329,14 @@ pub const LIST: [f32; 4] = [14.0, 90.0, 972.0, 776.0];
 const ROW: f32 = 98.0;
 /// How far the list goes for one notch of a mouse wheel.
 pub const NOTCH: f32 = 70.0;
-/// Big enough for the bar with every control and text on its buttons. With less, it's narrower and in the middle.
-pub const BAR: (u32, u32) = (1806, 178);
+/// Big enough for the bar with every control and text on its buttons, and a slider popped out beside it. With less, it's
+/// narrower and in the middle.
+pub const BAR: (u32, u32) = (1902, 208);
 const BAR_EDGE: f32 = 12.0;
 const BAR_GAP: f32 = 8.0;
-const CURVE_WIDE: f32 = 336.0;
+/// A popped out slider and its outline, and how far that is from the bar.
+const POPUP: [f32; 2] = [440.0, 90.0];
+const POPUP_GAP: f32 = 6.0;
 /// How wide the bar's buttons are without text.
 const BARE: f32 = 100.0;
 /// The bar's never narrower than this, so its arrow tab has an edge to grow from.
@@ -313,6 +344,8 @@ const BAR_LEAST: f32 = 250.0;
 const SLIDE_SECONDS: f32 = 0.2;
 /// How long to point at a button without text before it says what it is.
 const TIP_SECONDS: f32 = 1.0;
+/// How long a popped out slider stays after it was last pointed at.
+const POPUP_SECONDS: f32 = 1.0;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
 
@@ -340,8 +373,9 @@ pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Sett
 /// What a control on a screen's bar looks like, and how wide it is with text.
 fn describe(part: Part) -> (Icon, &'static str, f32) {
     match part {
-        Part::Curve => (Icon::Glyph('\u{E9E9}'), "Curve", CURVE_WIDE),
+        Part::Curve => (Icon::Curve, "Curve", 200.0),
         Part::Wrap => (Icon::Wrap, "Wrap around me", 344.0),
+        Part::Opacity => (Icon::Opacity, "Opacity", 220.0),
         Part::Face => (Icon::Glyph('\u{E77B}'), "Face me", 200.0),
         Part::Source => (WINDOW, "Source", 200.0),
         Part::Pin => (Icon::Glyph('\u{E718}'), "Pin", 164.0),
@@ -352,7 +386,7 @@ fn describe(part: Part) -> (Icon, &'static str, f32) {
 
 /// The controls that are on, from left to right, and how wide each one is.
 fn parts(s: &Settings) -> impl Iterator<Item = (Part, f32)> + '_ {
-    let wide = |p| if s.bar_text || p == Part::Curve { describe(p).2 } else { BARE };
+    let wide = |p| if s.bar_text { describe(p).2 } else { BARE };
     s.bar.iter().filter(|b| b.1).map(move |b| (b.0, wide(b.0)))
 }
 
@@ -376,31 +410,43 @@ pub fn bar_back(s: &Settings, out: f32, above: bool) -> [f32; 4] {
     [(BAR.0 as f32 - wide) / 2.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, wide, TALL]
 }
 
-pub fn bar(s: &Settings, arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool) -> Vec<Item> {
+/// `popup` is the slider that's wanted beside its button.
+pub fn bar(s: &Settings, screen: &SavedScreen, keyboard: bool, popup: Option<Knob>, out: f32, above: bool) -> Vec<Item> {
     let [left, top, wide, tall] = bar_back(s, out, above);
     // On the side away from the screen, pointing the way it'll go.
     let tab = [left + wide / 2.0 - 75.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
     let arrow = Look::Arrow((out + above as u8 as f32) * 180.0);
     let mut items = vec![Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) }];
     let mut x = left + (wide - parts_wide(s)) / 2.0;
+    let popup = popup.filter(|_| out >= 1.0);
+    let mut slot = None;
     for (part, w) in parts(s) {
         let rect = [x, top + BAR_EDGE, w, tall - BAR_EDGE * 2.0];
         x += w + BAR_GAP;
         let (action, lit) = match part {
-            Part::Curve => {
-                items.push(slider(rect, "Curve", Knob::Arc, arc));
-                continue;
-            }
+            Part::Curve => (Action::Pop(Knob::Arc), popup == Some(Knob::Arc)),
+            Part::Opacity => (Action::Pop(Knob::Opacity), popup == Some(Knob::Opacity)),
             Part::Wrap => (Action::Wrap, false),
             Part::Face => (Action::Face, false),
             Part::Source => (Action::Sources, false),
-            Part::Pin => (Action::Pin, pinned),
+            Part::Pin => (Action::Pin, screen.pinned),
             Part::Keyboard => (Action::Flip(Switch::Keyboard), keyboard),
             Part::Close => (Action::Close, false),
         };
         let (icon, name, _) = describe(part);
+        if let (Action::Pop(knob), true) = (action, lit) {
+            slot = Some((rect, name, knob));
+        }
         let look = if s.bar_text { Look::Button { icon, lit } } else { Look::Bare { icon, lit } };
         items.push(Item { action: Some(action), ..words(rect, name, look) });
+    }
+    // Last, so it's over the arrow tab if that's in the way.
+    if let Some(([x, _, w, _], name, knob)) = slot {
+        let [wide, high] = POPUP;
+        let x = (x + (w - wide) / 2.0).clamp(0.0, BAR.0 as f32 - wide);
+        let y = if above { top - POPUP_GAP - high } else { top + tall + POPUP_GAP };
+        items.push(words([x, y, wide, high], "", Look::Popup));
+        items.push(slider([x + 2.0, y + 2.0, wide - 4.0, high - 4.0], name, knob, screen.knob(knob).unwrap_or(0.0)));
     }
     items
 }
@@ -441,7 +487,7 @@ pub fn panel(s: &Settings) -> Vec<Item> {
 
     let at = &mut Vec2::new(PANEL.0 as f32 - PANEL_EDGE - COLUMN, 90.0);
     heading(&mut items, at, "Keyboard");
-    level(&mut items, at, "Opacity", Knob::Opacity);
+    level(&mut items, at, "Opacity", Knob::KeyOpacity);
     level(&mut items, at, "Key sound", Knob::Sound);
     heading(&mut items, at, "Screen controls");
     switch(&mut items, at, "Text on buttons", Switch::BarText);
@@ -487,9 +533,16 @@ mod tests {
     fn with_text(bar_text: bool) -> Settings {
         Settings { bar_text, ..Default::default() }
     }
+    fn screen(arc: f32, pinned: bool) -> SavedScreen {
+        SavedScreen { arc, pinned, opacity: 0.55, ..SavedScreen::new(1) }
+    }
     /// The bar with every control.
     fn full(arc: f32, pinned: bool, out: f32, above: bool, text: bool) -> Vec<Item> {
-        bar(&with_text(text), arc, pinned, false, out, above)
+        bar(&with_text(text), &screen(arc, pinned), false, None, out, above)
+    }
+    /// The same with the curve slider showing.
+    fn popped(arc: f32, above: bool, text: bool) -> Vec<Item> {
+        bar(&with_text(text), &screen(arc, false), false, Some(Knob::Arc), 1.0, above)
     }
 
     fn choices(n: usize) -> Vec<(Icon, String, bool)> {
@@ -562,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_bar_has_the_chosen_controls_in_order() {
-        let names = |s: &Settings| bar(s, 0.0, false, false, 1.0, false).iter().skip(1).map(|i| i.text.clone()).collect::<Vec<_>>();
+        let names = |s: &Settings| bar(s, &screen(0.0, false), false, None, 1.0, false).iter().skip(1).map(|i| i.text.clone()).collect::<Vec<_>>();
         for text in [true, false] {
             let mut s = with_text(text);
             s.bar.iter_mut().for_each(|b| b.1 = matches!(b.0, Part::Curve | Part::Pin | Part::Close));
@@ -571,7 +624,7 @@ mod tests {
             for alone in Part::ALL {
                 s.bar.iter_mut().for_each(|b| b.1 = b.0 == alone);
                 let [left, _, wide, _] = bar_back(&s, 1.0, false);
-                let items = bar(&s, 0.0, false, false, 1.0, false);
+                let items = bar(&s, &screen(0.0, false), false, None, 1.0, false);
                 assert!(has_bar(&s) && items.len() == 2);
                 for i in items {
                     let (a, b) = (i.rect[0] - left, left + wide - i.rect[0] - i.rect[2]);
@@ -590,7 +643,7 @@ mod tests {
         let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
         let (wrap, close) = (find(&m, "Move Wrap around me"), find(&m, "Move Close"));
         let spot = |m: &Menu, i: usize, down: f32| at(m, i, 0.5).map(|p| p + Vec2::new(0.0, down / m.size.1));
-        let pitch = m.items[find(&m, "Move Face me")].rect[1] - m.items[wrap].rect[1];
+        let pitch = m.items[find(&m, "Move Opacity")].rect[1] - m.items[wrap].rect[1];
         let start = spot(&m, wrap, 0.0).unwrap();
         let below = |rows: f32| Some(start + Vec2::new(0.0, rows * pitch / PANEL.1 as f32));
 
@@ -599,7 +652,7 @@ mod tests {
         assert!(m.step([below(0.5), None], [true, false]).is_empty(), "not until it's clearly nearer the next");
         assert_eq!(m.rect(wrap)[1], m.rect(wrap + 1)[1]);
         assert!((m.rect(wrap)[1] - m.items[wrap].rect[1] - pitch / 2.0).abs() < 1.0, "follows the hand");
-        for (rows, to) in [(0.7, 2), (2.1, 3), (50.0, 6), (-50.0, 0), (0.0, 1), (3.0, 4)] {
+        for (rows, to) in [(0.7, 2), (2.1, 3), (50.0, 7), (-50.0, 0), (0.0, 1), (3.0, 4)] {
             assert_eq!(m.step([below(rows), None], [true, false]), [Event::Arrange(0, Part::Wrap, to)]);
             s.arrange(Part::Wrap, to);
             m.set(panel(&s));
@@ -637,7 +690,7 @@ mod tests {
             assert_eq!(point(6, false, 0.2), (!text).then_some(6));
             assert_eq!(point(6, true, 0.1), None, "gone once it's pressed");
             assert_eq!(point(6, false, 5.0), None);
-            assert_eq!(point(1, false, 5.0), None, "the slider has its text already");
+            assert_eq!(point(1, false, 0.1), None);
             assert_eq!(point(6, false, 1.1), (!text).then_some(6));
             m.dirty = false;
             m.cancel();
@@ -648,7 +701,7 @@ mod tests {
     #[test]
     fn a_button_clicks_once_per_press() {
         let mut m = ready(BAR, full(0.0, false, 1.0, false, true));
-        let aim = [at(&m, 5, 0.5), None];
+        let aim = [at(&m, 6, 0.5), None];
         assert_eq!(m.step(aim, [true, false]), [Event::Hover(0), Event::Press(0), Event::Click(Action::Pin)]);
         assert!(m.step(aim, [true, false]).is_empty());
         m.step(aim, [false; 2]);
@@ -664,12 +717,91 @@ mod tests {
 
     #[test]
     fn sliders_follow_the_hand_even_past_their_ends() {
-        let mut m = ready(BAR, full(0.0, false, 1.0, false, true));
-        assert!(m.step([at(&m, 1, 0.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 90.0)));
-        assert!(m.step([at(&m, 1, 1.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 180.0)));
+        let mut m = ready(BAR, popped(0.0, false, true));
+        let i = m.items.len() - 1;
+        assert!(m.step([at(&m, i, 0.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 90.0)));
+        assert!(m.step([at(&m, i, 1.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 180.0)));
         assert!(m.holding(0));
         m.step([None; 2], [false; 2]);
         assert!(!m.holding(0));
+    }
+
+    #[test]
+    fn sliders_fit_wherever_their_buttons_are() {
+        for n in 0..Part::ALL.len() * 8 {
+            let (text, above, place) = (n % 2 == 0, n / 2 % 2 == 0, n / 8);
+            let (part, knob) = if n / 4 % 2 == 0 { (Part::Curve, Knob::Arc) } else { (Part::Opacity, Knob::Opacity) };
+            let mut s = with_text(text);
+            s.arrange(part, place);
+            let mut m = ready(BAR, bar(&s, &screen(90.0, false), false, Some(knob), 1.0, above));
+            m.back = bar_back(&s, 1.0, above);
+            let n = m.items.len();
+            assert_eq!((n, m.items[n - 2].look), (11, Look::Popup));
+            assert!(matches!(m.items[n - 1].look, Look::Slider(v) if (v - 0.5).abs() < 0.001) && m.items[n - 1].action == Some(Action::Set(knob)));
+            assert_eq!(m.items[n - 1].text, m.items[place + 1].text);
+            let [x, y, w, h] = m.items[n - 2].rect;
+            assert!(x >= 0.0 && y >= 0.0 && x + w <= m.size.0 && y + h <= m.size.1);
+            assert!(if above { y + h < m.back[1] } else { y > m.back[1] + m.back[3] }, "on the side away from the screen");
+            for across in [0.01, 0.5, 0.99] {
+                let p = at(&m, n - 1, across).unwrap();
+                assert!(m.covers(p));
+                assert_eq!(m.at(p * Vec2::from(m.size)), Some(n - 1), "over the arrow tab");
+            }
+            assert_eq!(bar(&s, &screen(0.0, false), false, Some(knob), 0.9, above).len(), 9, "not while the bar's moving");
+            s.bar[place].1 = false;
+            assert_eq!(bar(&s, &screen(0.0, false), false, Some(knob), 1.0, above).len(), 8);
+        }
+    }
+
+    #[test]
+    fn sliders_come_and_go() {
+        const CURVE: Option<usize> = Some(1);
+        const OPACITY: Option<usize> = Some(3);
+        const PIN: Option<usize> = Some(6);
+        const SLIDER: Option<usize> = Some(10);
+        // Points hands at things, with the trigger or without, then lets time pass. Gives whether it's showing.
+        fn frame(m: &mut Menu, on: [Option<usize>; 2], trigger: [bool; 2], seconds: f32) -> bool {
+            m.step(on.map(|i| i.and_then(|i| at(m, i, 0.5))), trigger);
+            m.wait(seconds);
+            m.back = bar_back(&with_text(false), 1.0, false);
+            m.set(bar(&with_text(false), &screen(90.0, false), false, m.popup.map(|p| p.0), 1.0, false));
+            m.items.len() == 11
+        }
+        fn press(m: &mut Menu, i: Option<usize>) -> bool {
+            frame(m, [i, None], [true, false], 0.01);
+            frame(m, [i, None], [false; 2], 0.01)
+        }
+        let mut m = ready(BAR, full(90.0, false, 1.0, false, false));
+        assert!(!frame(&mut m, [CURVE, None], [false; 2], 0.5), "pointing isn't enough");
+        assert!(press(&mut m, CURVE) && !press(&mut m, CURVE), "one press shows it, another puts it away");
+
+        assert!(press(&mut m, CURVE));
+        assert!(frame(&mut m, [CURVE, None], [false; 2], 5.0) && m.tip.is_none(), "stays while pointed at");
+        assert!(frame(&mut m, [None; 2], [false; 2], 0.6), "time to cross the gap");
+        assert!(frame(&mut m, [SLIDER, None], [false; 2], 5.0));
+        assert!(frame(&mut m, [None; 2], [false; 2], 0.6));
+        assert!(!frame(&mut m, [None; 2], [false; 2], 0.6), "goes by itself");
+        assert!(!frame(&mut m, [CURVE, None], [false; 2], 0.1), "and doesn't come back by itself");
+
+        assert!(press(&mut m, CURVE) && !press(&mut m, PIN), "using something else puts it away");
+
+        assert!(press(&mut m, CURVE) && press(&mut m, OPACITY), "one takes over from the other");
+        assert_eq!(m.items[10].action, Some(Action::Set(Knob::Opacity)));
+        assert!(!frame(&mut m, [CURVE, None], [false; 2], 1.1), "the other's button doesn't keep it");
+        assert!(press(&mut m, OPACITY) && !press(&mut m, OPACITY));
+
+        // Not out of the hand that's dragging it, wherever that goes and whatever the other one does.
+        assert!(press(&mut m, CURVE) && frame(&mut m, [SLIDER, None], [true, false], 0.1));
+        assert!(frame(&mut m, [None; 2], [true, false], 5.0));
+        for other in [PIN, CURVE, OPACITY] {
+            assert!(frame(&mut m, [SLIDER, other], [true, true], 0.1));
+            assert!(frame(&mut m, [SLIDER, other], [true, false], 0.1));
+        }
+        assert!(frame(&mut m, [None; 2], [false; 2], 0.6) && !frame(&mut m, [None; 2], [false; 2], 0.6));
+
+        assert!(press(&mut m, CURVE));
+        m.cancel();
+        assert!(!frame(&mut m, [None; 2], [false; 2], 0.0), "gone when the bar comes back");
     }
 
     #[test]

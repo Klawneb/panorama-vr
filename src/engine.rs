@@ -46,17 +46,13 @@ pub enum Command {
 pub struct View {
     pub settings: Settings,
     pub visible: bool,
-    /// The screen that curve and size are for.
+    /// The screen that curve, size and opacity are for.
     pub focus: usize,
 }
 
 impl View {
     pub fn knob(&self, k: Knob) -> f32 {
-        match (k, self.settings.screens.get(self.focus)) {
-            (Knob::Arc, Some(s)) => s.arc,
-            (Knob::Width, Some(s)) => s.width,
-            _ => self.settings.knob(k),
-        }
+        self.settings.screens.get(self.focus).and_then(|s| s.knob(k)).unwrap_or_else(|| self.settings.knob(k))
     }
 }
 
@@ -538,7 +534,7 @@ impl Engine {
                 s.bar.menu.slide(self.settings.full_bar, if s.bar.shown { dt } else { 1.0 });
                 let out = s.bar.menu.eased();
                 s.bar.menu.back = menu::bar_back(&self.settings, out, s.bar_above);
-                s.bar.set(menu::bar(&self.settings, saved.arc, saved.pinned, self.typing.open, out, s.bar_above))?;
+                s.bar.set(menu::bar(&self.settings, saved, self.typing.open, s.bar.menu.popup.map(|p| p.0), out, s.bar_above))?;
                 // The same circle as the screen, so they stay joined all the way along.
                 s.bar.bend(saved.arc * s.bar.placement.width / s.placement.width)?;
                 s.bar.show()?;
@@ -780,7 +776,7 @@ impl Engine {
                 self.show()
             }
             Action::Flip(s) => self.switch(s, !self.settings.switch(s)),
-            Action::Set(_) | Action::Arrange(_) => Ok(()),
+            Action::Pop(_) | Action::Set(_) | Action::Arrange(_) => Ok(()),
         }
     }
 
@@ -833,7 +829,11 @@ impl Engine {
             }
             Knob::Cursor => self.settings.cursor = v,
             Knob::Opacity => {
-                self.settings.opacity = v;
+                self.settings.screens[i].opacity = v;
+                return self.screens[i].overlay.set_alpha(v);
+            }
+            Knob::KeyOpacity => {
+                self.settings.keyboard_opacity = v;
                 return self.typing.overlay.set_alpha(v);
             }
             Knob::Sound => self.settings.sound = v,
@@ -900,7 +900,7 @@ impl Engine {
 
     fn open_keyboard(&mut self) -> Result<()> {
         self.place_keyboard()?;
-        self.typing.overlay.set_alpha(self.settings.opacity)?;
+        self.typing.overlay.set_alpha(self.settings.keyboard_opacity)?;
         self.typing.open()?;
         self.screens.iter_mut().for_each(|s| s.bar_linger = 0.0);
         Ok(())
@@ -1085,7 +1085,7 @@ impl Engine {
         }
         let free = self.free_monitor();
         let place = screen::empty_place(&self.settings.screens);
-        let saved = SavedScreen { monitor: free.unwrap_or(1), window: None, pinned: false, place, ..self.settings.screens[0].clone() };
+        let saved = SavedScreen { monitor: free.unwrap_or(1), window: None, opacity: 1.0, pinned: false, place, ..self.settings.screens[0].clone() };
         self.screens.push(Screen::new(&self.vr, &self.kit, &saved, None, self.made, self.settings.glide)?);
         self.made += 1;
         self.settings.screens.push(saved);
@@ -1296,12 +1296,26 @@ mod tests {
             e.trigger(false);
             assert_eq!(e.settings.full_bar, full);
         }
+        // Its slider pops out below, and goes away once something else is pressed.
+        let slider = |e: &Engine| e.screens[0].bar.menu.items.last().filter(|i| matches!(i.look, menu::Look::Slider(_))).cloned();
         e.aim_bar("Curve", 0.5);
+        assert!(slider(&e).is_none());
+        e.click();
+        let p = e.screens[0].bar.placement;
+        let popped = slider(&e).expect("the curve slider should be showing");
+        e.aim_item(&p, menu::BAR, &[popped], "Curve", 0.5);
         e.click();
         assert!((e.settings.screens[0].arc - 90.0).abs() < 2.0, "{}", e.settings.screens[0].arc);
         assert!((e.screens[0].overlay.arc().unwrap() - 90.0).abs() < 2.0);
         e.aim_bar("Wrap around me", 0.5);
         e.click();
+        assert!(slider(&e).is_none());
+        e.aim_bar("Opacity", 0.5);
+        e.click();
+        let popped = slider(&e).expect("the opacity slider should be showing");
+        e.aim_item(&p, menu::BAR, &[popped], "Opacity", 0.5);
+        e.click();
+        assert!((e.settings.screens[0].opacity - 0.55).abs() < 0.02, "{}", e.settings.screens[0].opacity);
         assert!((e.settings.screens[0].arc - vr::wrap_arc(1.8, 1.5)).abs() < 1.0, "{}", e.settings.screens[0].arc);
         assert!(!e.sent.iter().any(|x| matches!(x, Effect::Button(..))), "using the bar must not click the desktop");
         e.set(Knob::Arc, 0.0).unwrap();

@@ -1,5 +1,5 @@
 //! Draws the keyboard and menus to BMP files, to look at it without a headset.
-use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::{Part, Settings}, window};
+use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::{Knob, Part, SavedScreen, Settings}, window};
 use windows::Win32::Graphics::Direct3D11::*;
 
 fn save(device: &ID3D11Device, texture: &ID3D11Texture2D, path: &str) -> windows::core::Result<()> {
@@ -46,22 +46,36 @@ fn main() -> windows::core::Result<()> {
     save(&device, &painter.keyboard(&board, &labels)?, &format!("{folder}/keyboard_shift.bmp"))?;
     save(&device, &Painter::new(&kit, TAB)?.close_tab(true)?, &format!("{folder}/tab.bmp"))?;
     let full = Settings::default();
+    let screen = SavedScreen { arc: 62.0, opacity: 0.6, pinned: true, ..SavedScreen::new(1) };
     for above in [false, true] {
         for step in 0..=4 {
             let mut m = menu::Menu::new(menu::BAR);
             m.out = step as f32 / 4.0;
             m.back = menu::bar_back(&full, m.eased(), above);
-            m.set(menu::bar(&full, 62.0, true, false, m.eased(), above));
+            m.set(menu::bar(&full, &screen, false, None, m.eased(), above));
             save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{}_{step}.bmp", if above { "above" } else { "below" }))?;
         }
     }
     let icons = Settings { bar_text: false, ..Default::default() };
-    for (name, tip, above) in [("", None, false), ("_wrap", Some(2), false), ("_face", Some(3), false), ("_close", Some(7), true)] {
+    for (name, tip, above) in [("", None, false), ("_wrap", Some(2), false), ("_face", Some(4), false), ("_close", Some(8), true)] {
         let mut m = menu::Menu::new(menu::BAR);
         m.back = menu::bar_back(&icons, 1.0, above);
-        m.set(menu::bar(&icons, 62.0, true, false, 1.0, above));
+        m.set(menu::bar(&icons, &screen, false, None, 1.0, above));
         (m.tip, m.hover[0]) = (tip, tip);
         save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_icons{name}.bmp"))?;
+    }
+    // The sliders that pop out, by themselves and being pointed at.
+    for (name, text, above, hover, knob) in [
+        ("icons", false, false, None, Knob::Arc),
+        ("text", true, false, Some(10), Knob::Opacity),
+        ("above", false, true, Some(10), Knob::Opacity),
+    ] {
+        let s = Settings { bar_text: text, ..Default::default() };
+        let mut m = menu::Menu::new(menu::BAR);
+        m.back = menu::bar_back(&s, 1.0, above);
+        m.set(menu::bar(&s, &screen, false, Some(knob), 1.0, above));
+        m.hover[0] = hover;
+        save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_slider_{name}.bmp"))?;
     }
     // Some turned off, the rest moved about, and one being dragged.
     let mut few = Settings::default();
@@ -74,7 +88,7 @@ fn main() -> windows::core::Result<()> {
     for (name, s) in [("few", &few), ("one", &one)] {
         let mut m = menu::Menu::new(menu::BAR);
         m.back = menu::bar_back(s, 1.0, false);
-        m.set(menu::bar(s, 62.0, true, false, 1.0, false));
+        m.set(menu::bar(s, &screen, false, None, 1.0, false));
         save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{name}.bmp"))?;
     }
     let mut m = menu::Menu::new(menu::PANEL);

@@ -60,6 +60,7 @@ impl Screen {
         let overlay = vr.create_overlay(&format!("panorama.screen.{id}"), "Panorama", 0, true)?;
         overlay.set_width(saved.width)?;
         overlay.set_arc(saved.arc)?;
+        overlay.set_alpha(saved.opacity)?;
         Ok(Screen {
             overlay,
             id,
@@ -159,7 +160,7 @@ impl Screen {
 
 /// Hanging from the bottom of the screen, or standing on top of it.
 pub fn bar_place(screen: &Placement, aspect: f32, above: bool) -> Placement {
-    let width = (screen.width * 0.758).clamp(0.442, 2.034);
+    let width = (screen.width * 0.798).clamp(0.4655, 2.142);
     let height = width * BAR.1 as f32 / BAR.0 as f32;
     // Overlaps by a hair, so no gap can show.
     let y = screen.width / aspect / 2.0 + height / 2.0 - width * 2.0 / BAR.0 as f32;

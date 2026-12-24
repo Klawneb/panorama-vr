@@ -12,17 +12,18 @@ pub const MAX_ARC: f32 = 180.0;
 const COMPACT: (f32, f32) = (16.3, 5.3);
 pub const WRIST_WIDTHS: (f32, f32) = (0.08, 0.5);
 
-/// Settings with a slider. Curve and size belong to one screen, the rest are shared.
+/// Settings with a slider. Curve, size and opacity belong to one screen, the rest are shared.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Knob {
     Arc,
     Width,
+    Opacity,
     Glide,
     Level,
     Face,
     Laser,
     Cursor,
-    Opacity,
+    KeyOpacity,
     Sound,
     Buzz,
     WristAngle,
@@ -39,7 +40,9 @@ impl Knob {
             Knob::Face => (0.0, FACE_ALWAYS),
             Knob::Laser | Knob::Sound | Knob::Buzz => (0.0, 1.0),
             Knob::Cursor => (0.5, 2.5),
-            Knob::Opacity => (0.2, 1.0),
+            // Never so faint that it can't be found again.
+            Knob::Opacity => (0.1, 1.0),
+            Knob::KeyOpacity => (0.2, 1.0),
             Knob::WristAngle => (15.0, 90.0),
         }
     }
@@ -74,6 +77,7 @@ pub enum Switch {
 pub enum Part {
     Curve,
     Wrap,
+    Opacity,
     Face,
     Source,
     Pin,
@@ -83,13 +87,14 @@ pub enum Part {
 
 impl Part {
     /// In the order they start in.
-    pub const ALL: [Part; 7] = [Part::Curve, Part::Wrap, Part::Face, Part::Source, Part::Pin, Part::Keyboard, Part::Close];
+    pub const ALL: [Part; 8] = [Part::Curve, Part::Wrap, Part::Opacity, Part::Face, Part::Source, Part::Pin, Part::Keyboard, Part::Close];
 
     /// What it's called in the settings file.
     fn key(self) -> &'static str {
         match self {
             Part::Curve => "curve",
             Part::Wrap => "wrap",
+            Part::Opacity => "opacity",
             Part::Face => "face",
             Part::Source => "source",
             Part::Pin => "pin",
@@ -99,17 +104,26 @@ impl Part {
     }
 }
 
-/// Reads names in order, with a minus before those that are turned off. Any it doesn't mention go on the end.
-fn read_parts(text: &str) -> [(Part, bool); 7] {
+/// Reads names in order, with a minus before those that are turned off. Any it doesn't mention, such as those that are
+/// new since it was written, go after whichever they start out after.
+fn read_parts(text: &str) -> [(Part, bool); Part::ALL.len()] {
     let named = text.split_whitespace().filter_map(|word| {
         let name = word.trim_start_matches('-');
         Part::ALL.into_iter().find(|p| p.key() == name).map(|p| (p, name == word))
     });
     let mut all: Vec<(Part, bool)> = Vec::new();
-    for (part, on) in named.chain(Part::ALL.map(|p| (p, true))) {
+    for (part, on) in named {
         if !all.iter().any(|a| a.0 == part) {
             all.push((part, on));
         }
+    }
+    let mut next = 0;
+    for part in Part::ALL {
+        let at = all.iter().position(|a| a.0 == part).unwrap_or_else(|| {
+            all.insert(next, (part, true));
+            next
+        });
+        next = at + 1;
     }
     all.try_into().unwrap()
 }
@@ -122,6 +136,7 @@ pub struct SavedScreen {
     pub window: Option<Name>,
     pub arc: f32,
     pub width: f32,
+    pub opacity: f32,
     pub pinned: bool,
     /// Relative to where the viewer was when screens were opened.
     pub place: Pose,
@@ -129,7 +144,17 @@ pub struct SavedScreen {
 
 impl SavedScreen {
     pub fn new(monitor: usize) -> SavedScreen {
-        SavedScreen { monitor, window: None, arc: 0.0, width: 1.8, pinned: false, place: Pose { pos: Vec3::new(0.0, 0.0, -1.5), rot: Quat::IDENTITY } }
+        SavedScreen { monitor, window: None, arc: 0.0, width: 1.8, opacity: 1.0, pinned: false, place: Pose { pos: Vec3::new(0.0, 0.0, -1.5), rot: Quat::IDENTITY } }
+    }
+
+    /// The settings that belong to a screen.
+    pub fn knob(&self, k: Knob) -> Option<f32> {
+        match k {
+            Knob::Arc => Some(self.arc),
+            Knob::Width => Some(self.width),
+            Knob::Opacity => Some(self.opacity),
+            _ => None,
+        }
     }
 
     pub fn shows(&self, monitor: usize) -> bool {
@@ -156,13 +181,13 @@ pub struct Settings {
     pub keyboard_width: f32,
     /// None until it's been moved, which puts it under the screen.
     pub keyboard_place: Option<Pose>,
-    pub opacity: f32,
+    pub keyboard_opacity: f32,
     /// Whether screens' bars show all their controls, or just the button that opens them.
     pub full_bar: bool,
     /// Whether the buttons on those have text, or just icons.
     pub bar_text: bool,
     /// Those controls from left to right, and whether each is there. Every one is always listed once.
-    pub bar: [(Part, bool); 7],
+    pub bar: [(Part, bool); Part::ALL.len()],
     /// Key click volume.
     pub sound: f32,
     /// Vibration strength. 0.5 is normal.
@@ -191,7 +216,7 @@ impl Default for Settings {
             keyboard: false,
             keyboard_width: typing::WIDTH,
             keyboard_place: None,
-            opacity: 1.0,
+            keyboard_opacity: 1.0,
             full_bar: false,
             bar_text: true,
             bar: Part::ALL.map(|p| (p, true)),
@@ -240,13 +265,13 @@ impl Settings {
 
     pub fn knob(&self, k: Knob) -> f32 {
         match k {
-            Knob::Arc | Knob::Width => 0.0,
+            Knob::Arc | Knob::Width | Knob::Opacity => 0.0,
             Knob::Glide => self.glide,
             Knob::Level => self.level,
             Knob::Face => self.face,
             Knob::Laser => self.laser,
             Knob::Cursor => self.cursor,
-            Knob::Opacity => self.opacity,
+            Knob::KeyOpacity => self.keyboard_opacity,
             Knob::Sound => self.sound,
             Knob::Buzz => self.buzz,
             Knob::WristAngle => self.wrist_angle,
@@ -311,9 +336,16 @@ impl Settings {
                             window: None,
                             arc: within(Knob::Arc, *arc),
                             width: within(Knob::Width, *width),
+                            opacity: 1.0,
                             pinned: *pinned != 0.0,
                             place,
                         });
+                    }
+                }
+                // Belongs to the screen above it.
+                ("screen_opacity", [v]) => {
+                    if let Some(screen) = s.screens.last_mut() {
+                        screen.opacity = within(Knob::Opacity, *v);
                     }
                 }
                 ("curve", [v]) => old.get_or_insert(SavedScreen::new(1)).arc = within(Knob::Arc, *v),
@@ -333,7 +365,7 @@ impl Settings {
                 ("full_keyboard_width", [v]) => s.keyboard_width = v.clamp(WIDTH_RANGE.0, WIDTH_RANGE.1),
                 ("keyboard_position", [x, y, z]) => at = Some(Vec3::new(*x, *y, *z)),
                 ("keyboard_rotation", [x, y, z, w]) => turn = Some(Quat::from_xyzw(*x, *y, *z, *w)).filter(|q| q.length() > 0.5),
-                ("keyboard_opacity", [v]) => s.opacity = within(Knob::Opacity, *v),
+                ("keyboard_opacity", [v]) => s.keyboard_opacity = within(Knob::KeyOpacity, *v),
                 ("full_bar", [v]) => s.full_bar = *v != 0.0,
                 ("bar_text", [v]) => s.bar_text = *v != 0.0,
                 ("key_sound", [v]) => s.sound = within(Knob::Sound, *v),
@@ -372,6 +404,7 @@ impl Settings {
         let mut t = String::new();
         for s in &self.screens {
             t += &format!("screen = {} {} {} {} {}\n", s.monitor, s.arc, s.width, s.pinned as u8, pose(&s.place));
+            t += &format!("screen_opacity = {}\n", s.opacity);
             if let Some(w) = &s.window {
                 t += &format!("screen_window = {}|{}\n", w.exe, w.title);
             }
@@ -385,7 +418,7 @@ impl Settings {
             ("block_game_input", self.block as u8 as f32),
             ("keyboard", self.keyboard as u8 as f32),
             ("full_keyboard_width", self.keyboard_width),
-            ("keyboard_opacity", self.opacity),
+            ("keyboard_opacity", self.keyboard_opacity),
             ("full_bar", self.full_bar as u8 as f32),
             ("bar_text", self.bar_text as u8 as f32),
             ("key_sound", self.sound),
@@ -420,8 +453,8 @@ mod tests {
         let place = |x: f32| Pose { pos: Vec3::new(x, 0.2, -1.1), rot: Quat::from_rotation_y(x) };
         let s = Settings {
             screens: vec![
-                SavedScreen { monitor: 1, window: None, arc: 68.75, width: 2.4, pinned: false, place: place(-0.3) },
-                SavedScreen { monitor: 2, window: Some(Name { exe: "a.exe".into(), title: "x = 1 | y".into() }), arc: 0.0, width: 1.1, pinned: true, place: place(0.9) },
+                SavedScreen { monitor: 1, window: None, arc: 68.75, width: 2.4, opacity: 0.35, pinned: false, place: place(-0.3) },
+                SavedScreen { monitor: 2, window: Some(Name { exe: "a.exe".into(), title: "x = 1 | y".into() }), arc: 0.0, width: 1.1, opacity: 1.0, pinned: true, place: place(0.9) },
             ],
             glide: 0.4,
             level: 17.0,
@@ -432,10 +465,10 @@ mod tests {
             keyboard: true,
             keyboard_width: 0.9,
             keyboard_place: Some(place(0.1)),
-            opacity: 0.8,
+            keyboard_opacity: 0.8,
             full_bar: true,
             bar_text: false,
-            bar: [(Part::Pin, true), (Part::Curve, false), (Part::Wrap, true), (Part::Close, true), (Part::Face, false), (Part::Source, true), (Part::Keyboard, true)],
+            bar: [(Part::Pin, true), (Part::Curve, false), (Part::Wrap, true), (Part::Opacity, false), (Part::Close, true), (Part::Face, false), (Part::Source, true), (Part::Keyboard, true)],
             sound: 0.25,
             buzz: 0.75,
             right_wrist: true,
@@ -500,9 +533,13 @@ mod tests {
     #[test]
     fn every_bar_control_is_listed_once_whatever_the_file_says() {
         let s = Settings::parse("bar_controls = pin -curve 7 pin nonsense -- close");
-        let rest = [Part::Wrap, Part::Face, Part::Source, Part::Keyboard].map(|p| (p, true));
-        assert_eq!(s.bar[..3], [(Part::Pin, true), (Part::Curve, false), (Part::Close, true)]);
-        assert_eq!(s.bar[3..], rest);
+        let order = |s: &Settings| s.bar.map(|b| b.0.key()).join(" ");
+        assert_eq!(order(&s), "pin keyboard curve wrap opacity face source close");
+        assert!(s.bar.iter().all(|b| b.1 == (b.0 != Part::Curve)));
+        // From before there was opacity.
+        let s = Settings::parse("bar_controls = close pin wrap curve face -source keyboard");
+        assert_eq!(order(&s), "close pin wrap opacity curve face source keyboard");
+        assert_eq!(order(&Settings::parse("bar_controls = close")), "curve wrap opacity face source pin keyboard close");
         assert_eq!(Settings::parse("bar_controls =").bar, Settings::default().bar);
     }
 
@@ -511,17 +548,19 @@ mod tests {
         let mut s = Settings::default();
         let order = |s: &Settings| s.bar.map(|b| b.0.key()).join(" ");
         s.arrange(Part::Wrap, 4);
-        assert_eq!(order(&s), "curve face source pin wrap keyboard close");
+        assert_eq!(order(&s), "curve opacity face source wrap pin keyboard close");
         s.arrange(Part::Close, 0);
-        assert_eq!(order(&s), "close curve face source pin wrap keyboard");
+        assert_eq!(order(&s), "close curve opacity face source wrap pin keyboard");
         s.arrange(Part::Close, 99);
-        assert_eq!(order(&s), "curve face source pin wrap keyboard close");
+        assert_eq!(order(&s), "curve opacity face source wrap pin keyboard close");
     }
 
     #[test]
     fn damaged_settings_fall_back_to_defaults() {
         assert_eq!(Settings::parse("glide = NaN\nlaser =\nscreen = 1 2 3\nkeyboard_rotation = 0 0 0 0\nwrist_place = 1 1 1 0 0 0 0\njunk"), Settings::default());
         assert_eq!(Settings::parse("wrist_angle = 9000").wrist_angle, 90.0);
+        let s = Settings::parse("screen_opacity = 1\nscreen = 1 0 1 0 0 0 -1 0 0 0 1\nscreen_opacity = 0");
+        assert_eq!(s.screens[0].opacity, 0.1, "never invisible");
     }
 
     #[test]
