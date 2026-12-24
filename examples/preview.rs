@@ -54,10 +54,13 @@ fn main() -> windows::core::Result<()> {
             save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{}_{step}.bmp", if above { "above" } else { "below" }))?;
         }
     }
-    let mut m = menu::Menu::new(menu::BAR);
-    m.back = menu::bar_back(1.0, false, false);
-    m.set(menu::bar(62.0, true, false, 1.0, false, false));
-    save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_icons.bmp"))?;
+    for (name, tip, above) in [("", None, false), ("_wrap", Some(2), false), ("_face", Some(3), false), ("_close", Some(7), true)] {
+        let mut m = menu::Menu::new(menu::BAR);
+        m.back = menu::bar_back(1.0, above, false);
+        m.set(menu::bar(62.0, true, false, 1.0, above, false));
+        (m.tip, m.hover[0]) = (tip, tip);
+        save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_icons{name}.bmp"))?;
+    }
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };
     // Whatever's open, to see real icons, but not what they're called.

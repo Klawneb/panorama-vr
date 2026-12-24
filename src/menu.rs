@@ -43,7 +43,7 @@ pub enum Look {
     Heading,
     /// The icon goes above the text on tall ones, and beside it on others.
     Button { icon: Icon, lit: bool },
-    /// A button with only its icon. Its text says what it is, but isn't drawn.
+    /// A button with only its icon. Its text shows beside it once it's been pointed at for a while.
     Bare { icon: Icon, lit: bool },
     /// One of a list, which scrolls inside `LIST`. Its text is cut short if it's too long.
     Choice { icon: Icon, lit: bool },
@@ -87,6 +87,10 @@ pub struct Menu {
     /// The slider each hand is dragging, or the button it's holding down.
     held: [Option<usize>; 2],
     was: [bool; 2],
+    /// Seconds each hand has pointed at the same thing.
+    rest: [f32; 2],
+    /// The button whose text is showing beside it.
+    pub tip: Option<usize>,
     pub dirty: bool,
 }
 
@@ -126,6 +130,15 @@ impl Menu {
         self.out * self.out * (3.0 - 2.0 * self.out)
     }
 
+    /// Call every frame, after `step`, for a menu with buttons that only have icons.
+    pub fn wait(&mut self, dt: f32) {
+        self.rest = self.rest.map(|r| r + dt);
+        let waited = |h: usize| self.hover[h].filter(|i| self.rest[h] >= TIP_SECONDS && self.items.get(*i).is_some_and(|i| matches!(i.look, Look::Bare { .. })));
+        let tip = waited(0).or(waited(1));
+        self.dirty |= tip != self.tip;
+        self.tip = tip;
+    }
+
     pub fn holding(&self, hand: usize) -> bool {
         self.held[hand].is_some()
     }
@@ -151,6 +164,7 @@ impl Menu {
             let over = point.and_then(|p| self.at(p));
             if over != self.hover[hand] {
                 self.hover[hand] = over;
+                self.rest[hand] = 0.0;
                 self.dirty = true;
                 if over.is_some() {
                     out.push(Event::Hover(hand));
@@ -161,6 +175,8 @@ impl Menu {
                 self.dirty |= self.held[hand].take().is_some();
             } else if !was && over.is_some() {
                 self.held[hand] = over;
+                // They know what it does, so not until they come back to it.
+                self.rest[hand] = f32::NEG_INFINITY;
                 self.dirty = true;
                 out.push(Event::Press(hand));
                 let item = &self.items[over.unwrap()];
@@ -183,7 +199,8 @@ impl Menu {
     }
 
     pub fn cancel(&mut self) {
-        self.dirty |= self.hover != [None; 2] || self.held != [None; 2];
+        self.dirty |= self.hover != [None; 2] || self.held != [None; 2] || self.tip.is_some();
+        (self.rest, self.tip) = ([0.0; 2], None);
         (self.hover, self.held, self.was) = ([None; 2], [None; 2], [true; 2]);
     }
 }
@@ -230,6 +247,8 @@ const CURVE_WIDE: f32 = 336.0;
 const BUTTONS: [f32; 6] = [344.0, 200.0, 200.0, 164.0, 250.0, 200.0];
 const BARE: [f32; 6] = [100.0; 6];
 const SLIDE_SECONDS: f32 = 0.2;
+/// How long to point at a button without text before it says what it is.
+const TIP_SECONDS: f32 = 1.0;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
 
@@ -428,6 +447,29 @@ mod tests {
         let mut m = ready(BAR, b);
         m.back = small;
         assert!(m.covers(at(&m, 7, 0.5).unwrap()) && !m.covers(Vec2::new(0.1, 0.3)) && !m.covers(Vec2::new(0.9, 0.3)));
+    }
+
+    #[test]
+    fn a_button_without_text_says_what_it_is_after_a_second() {
+        for text in [false, true] {
+            let mut m = ready(BAR, bar(0.0, false, false, 1.0, false, text));
+            let mut point = |i: usize, trigger: bool, seconds: f32| {
+                m.step([None, at(&m, i, 0.5)], [false, trigger]);
+                m.wait(seconds);
+                m.tip
+            };
+            assert_eq!(point(5, false, 0.9), None);
+            assert_eq!(point(5, false, 0.2), (!text).then_some(5));
+            assert_eq!(point(6, false, 0.9), None, "starts again on another button");
+            assert_eq!(point(6, false, 0.2), (!text).then_some(6));
+            assert_eq!(point(6, true, 0.1), None, "gone once it's pressed");
+            assert_eq!(point(6, false, 5.0), None);
+            assert_eq!(point(1, false, 5.0), None, "the slider has its text already");
+            assert_eq!(point(6, false, 1.1), (!text).then_some(6));
+            m.dirty = false;
+            m.cancel();
+            assert!(m.tip.is_none() && m.dirty);
+        }
     }
 
     #[test]

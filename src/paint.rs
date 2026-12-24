@@ -469,6 +469,16 @@ impl Painter {
                     unsafe { p.context.PopAxisAlignedClip() };
                 }
             }
+            // On the side the arrow's on, and over it if need be.
+            if let Some((item, (_, tab, _))) = menu.tip.and_then(|i| menu.items.get(i)).zip(arrow) {
+                let [_, top, _, tall] = menu.back;
+                let w = p.width(&item.text, &p.menu) + 44.0;
+                let x = (item.rect[0] + (item.rect[2] - w) / 2.0).clamp(0.0, menu.size.0 - w);
+                let (y, h) = (if tab[1] > top { top + tall + 6.0 } else { top - 62.0 }, 56.0);
+                p.tile([x, y, w, h], ROUND, EDGE);
+                p.tile([x + LINE, y + LINE, w - LINE * 2.0, h - LINE * 2.0], ROUND - LINE, KEY);
+                p.text(&item.text, &p.menu, [x, y, w, h], TEXT);
+            }
             Ok(())
         })
     }

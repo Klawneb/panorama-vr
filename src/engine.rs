@@ -529,6 +529,7 @@ impl Engine {
                 let pressed = s.bar.press(&only(Target::Bar(i)), |h, x| buzz(input, h, x * feel.buzz));
                 events.extend(pressed.into_iter().map(|e| (e, i)));
                 let saved = &self.settings.screens[i];
+                s.bar.menu.wait(dt);
                 // Already how it should be when it appears.
                 s.bar.menu.slide(self.settings.full_bar, if s.bar.shown { dt } else { 1.0 });
                 let out = s.bar.menu.eased();
