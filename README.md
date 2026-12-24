@@ -1,74 +1,76 @@
-# Panorama
+# <img src="assets/icon.png" width="40" alt=""> Panorama
 
-<img src="assets/icon.png" width="96" alt="">
+Panorama puts your Windows desktop in SteamVR, on curved screens you can grab and move around. Each screen shows a whole monitor or a single window, and you can have as many as you like.
 
-Your Windows desktop in SteamVR, on curved screens you can grab and move. It's a small native overlay written in Rust, built to keep the picture smooth while using little CPU and memory.
+I made it to replace XSOverlay for myself. What I cared about most was a smooth picture, then making screens easy to curve, then using little CPU and memory.
 
-- Show whole monitors or single windows, as many as you want, each with its own size, curve and opacity.
-- Grip to move a screen at any time. There's no edit mode.
-- Type on a full keyboard that follows your Windows layout, with both hands.
-- Twist your wrist for a menu with the time, your screens and the settings.
-- Pin screens to keep them up while the rest are hidden.
+**[Download the latest version](../../releases/latest)**
 
 ## What you need
 
-- Windows 11. On versions before 24H2, the picture may be limited to 60 fps.
-- SteamVR.
-- Quest Touch controllers. Others have no default buttons yet, so you'd have to set them all in SteamVR's controller settings.
+- Windows 11. Before version 24H2, the picture may be limited to 60 fps.
+- SteamVR
+- Quest Touch controllers. Others have no default buttons yet, so you'd have to set them all up in SteamVR's controller settings.
 
 ## Starting it
 
-Extract the whole release zip, start SteamVR, then open `panorama.exe`. Windows may warn that it doesn't recognise the app, because it isn't signed: choose "More info", then "Run anyway".
+1. Extract the whole zip to a folder.
+2. Start SteamVR.
+3. Open `panorama.exe`. It isn't signed, so Windows may warn you about it. Choose "More info", then "Run anyway".
 
-A small settings window opens on the desktop and your main monitor appears in VR. Closing that window closes Panorama.
+Your main monitor appears in front of you, and a small settings window opens on the desktop. Closing that window closes Panorama.
 
-## Controls
+## Using it
 
-| Do this | With |
+Point at a screen and pull the trigger to click. Hold grip to pick it up and move it, which works at any time. Double-press X to hide everything, and again to bring it back.
+
+| To do this | Use |
 |---|---|
-| Show or hide | Double-press X |
-| Click, drag | Trigger |
+| Show or hide everything | Double-press X |
+| Click or drag | Trigger |
 | Right click | B, or Y on the left |
 | Middle click | Press the stick |
 | Scroll | Stick up or down |
-| Open the wrist menu | Twist the underside of your left wrist towards you |
-| Move a screen, menu or keyboard | Hold grip |
-| Push and pull | Either stick while holding grip |
-| Resize | Hold grip and trigger, move the hand forward or back |
-| Type | Trigger, with either hand. A lighter pull than clicking |
-| Shift, Ctrl, Alt, Win | Tap for the next key only, or hold while typing with the other hand |
+| Move a screen, menu or the keyboard | Hold grip |
+| Push or pull it | Stick, while holding grip |
+| Resize it | Hold grip and trigger, and move your hand forward or back |
 
-Change them in SteamVR's controller settings, under Panorama. Defaults are in `assets/input`.
+You can change these in SteamVR's controller settings, under Panorama.
 
-Settings are saved in `%APPDATA%\Panorama\settings.txt`, and errors and crashes in `log.txt` beside it.
+### Wrist menu
 
-## Building
+Twist the underside of your left wrist towards you to open it. Add screen gives you another screen, and Recenter brings them all back in front of you. If the menu is in an awkward place, grip it with your other hand and move it.
 
-You need Rust with the MSVC toolchain. Start SteamVR, then:
+<img src="docs/images/wrist-menu.png" width="480" alt="The wrist menu, with the time, the date, time in VR, and buttons for Hide, Keyboard, Recenter, Add screen and Settings">
 
-    cargo run --release                      # main monitor; add -- --monitor 2 for another
-    cargo test                               # no headset needed
-    cargo test -- --include-ignored          # adds a scripted, invisible run in SteamVR (needs openvr_api.dll on the PATH)
+### Screen controls
 
-`src/engine.rs` runs everything in VR, and `src/main.rs` is the settings window. How it's all meant to behave is in [docs/design.md](docs/design.md).
+The small arrow on a screen's bottom edge slides these out. Wrap around me curves the screen so that all of it is the same distance from you. Source changes which monitor or window it shows. A pinned screen stays up when you hide the rest, though you can't click it until they're back.
 
-### Checking and measuring
+<img src="docs/images/screen-controls.png" width="720" alt="A screen's controls: Curve, Wrap around me, Opacity, Face me, Source, Pin, Keyboard and Close, with the opacity slider open">
 
-    cargo run --release -- --window                   # just the settings window for five seconds, no VR
-    cargo run --release -- --bench 5                  # capture timing only, no VR
-    cargo run --release -- --hidden                   # the whole app with nothing visible, for measuring
-    cargo run --release --example preview -- FOLDER   # draw the keyboard and menus to files
-    cargo run --release --example windows             # check capturing and uncovering windows, out of sight
-    cargo run --release --example pattern             # moving bar for judging smoothness; add -- --fps 60
-    cargo run --release --example vrcheck             # check pointing, cursor and bindings invisibly (add -- --pointing while Panorama is open)
-    cargo run --release --example costs               # CPU cost of each SteamVR call (--input takes over bindings, so not while Panorama is open)
-    tools\compare.ps1                                 # CPU, RAM and GPU cost of whichever overlay is running, kept in a table
+### Keyboard
 
-### Making a release
+It uses whichever layout Windows is using, and you can type with both hands. The trigger only needs a light pull. Tap Shift, Ctrl, Alt or Win to use it for the next key, or hold it while you type with the other hand.
 
-1. Raise `version` in `Cargo.toml`, so logs say which build someone has, and run `cargo test`, which updates `Cargo.lock` too.
-2. Run `tools\package.ps1`. It makes `dist\Panorama-VERSION.zip`, with the app, its instructions from `tools/release-readme.txt` and the licences of everything it uses.
+<img src="docs/images/keyboard.png" width="720" alt="The keyboard, with function keys, arrows, and Copy and Paste keys">
+
+### Settings
+
+Settings is on the wrist menu. You can change how screens move, how far the laser reaches, how loud the keys are, and which buttons a screen has. Point at a setting to see what it does.
+
+<img src="docs/images/settings.png" width="480" alt="The settings, on the page for choosing and reordering a screen's controls">
+
+## If something goes wrong
+
+Open an issue with your headset, what you were doing, and `log.txt` from `%APPDATA%\Panorama`. Your settings are in the same folder.
+
+To remove Panorama, delete the folder you extracted and `%APPDATA%\Panorama`.
+
+## Building it yourself
+
+With Rust and its MSVC toolchain installed, start SteamVR and run `cargo run --release`. There's more in [docs/development.md](docs/development.md), and the thinking behind how it all works is in [docs/design.md](docs/design.md).
 
 ## Licence
 
-Panorama is under the [MIT licence](LICENSE). `vendor/openvr` holds Valve's OpenVR header and DLL under their own licence.
+[MIT](LICENSE). `vendor/openvr` holds Valve's OpenVR header and DLL, under their own licence.
