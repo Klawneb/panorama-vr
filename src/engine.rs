@@ -532,8 +532,8 @@ impl Engine {
                 // Already how it should be when it appears.
                 s.bar.menu.slide(self.settings.full_bar, if s.bar.shown { dt } else { 1.0 });
                 let out = s.bar.menu.eased();
-                s.bar.menu.back = menu::bar_back(out, s.bar_above);
-                s.bar.set(menu::bar(saved.arc, saved.pinned, self.typing.open, out, s.bar_above))?;
+                s.bar.menu.back = menu::bar_back(out, s.bar_above, self.settings.bar_text);
+                s.bar.set(menu::bar(saved.arc, saved.pinned, self.typing.open, out, s.bar_above, self.settings.bar_text))?;
                 // The same circle as the screen, so they stay joined all the way along.
                 s.bar.bend(saved.arc * s.bar.placement.width / s.placement.width)?;
                 s.bar.show()?;
@@ -786,6 +786,7 @@ impl Engine {
             Switch::WristWhileHidden => self.settings.wrist_while_hidden = on,
             Switch::WristTimer => self.settings.wrist_timer = on,
             Switch::FullBar => self.settings.full_bar = on,
+            Switch::BarText => self.settings.bar_text = on,
             Switch::RightWrist => {
                 self.hide_wrist()?;
                 self.settings.right_wrist = on;

@@ -64,6 +64,7 @@ pub enum Switch {
     WristWhileHidden,
     WristTimer,
     FullBar,
+    BarText,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +112,8 @@ pub struct Settings {
     pub opacity: f32,
     /// Whether screens' bars show all their controls, or just the button that opens them.
     pub full_bar: bool,
+    /// Whether the buttons on those have text, or just icons.
+    pub bar_text: bool,
     /// Key click volume.
     pub sound: f32,
     /// Vibration strength. 0.5 is normal.
@@ -141,6 +144,7 @@ impl Default for Settings {
             keyboard_place: None,
             opacity: 1.0,
             full_bar: false,
+            bar_text: true,
             sound: 0.5,
             buzz: 0.5,
             right_wrist: false,
@@ -207,6 +211,7 @@ impl Settings {
             Switch::WristWhileHidden => self.wrist_while_hidden,
             Switch::WristTimer => self.wrist_timer,
             Switch::FullBar => self.full_bar,
+            Switch::BarText => self.bar_text,
         }
     }
 
@@ -264,6 +269,7 @@ impl Settings {
                 ("keyboard_rotation", [x, y, z, w]) => turn = Some(Quat::from_xyzw(*x, *y, *z, *w)).filter(|q| q.length() > 0.5),
                 ("keyboard_opacity", [v]) => s.opacity = within(Knob::Opacity, *v),
                 ("full_bar", [v]) => s.full_bar = *v != 0.0,
+                ("bar_text", [v]) => s.bar_text = *v != 0.0,
                 ("key_sound", [v]) => s.sound = within(Knob::Sound, *v),
                 ("vibration", [v]) => s.buzz = within(Knob::Buzz, *v),
                 ("wrist_on_right", [v]) => s.right_wrist = *v != 0.0,
@@ -315,6 +321,7 @@ impl Settings {
             ("full_keyboard_width", self.keyboard_width),
             ("keyboard_opacity", self.opacity),
             ("full_bar", self.full_bar as u8 as f32),
+            ("bar_text", self.bar_text as u8 as f32),
             ("key_sound", self.sound),
             ("vibration", self.buzz),
             ("wrist_on_right", self.right_wrist as u8 as f32),
@@ -360,6 +367,7 @@ mod tests {
             keyboard_place: Some(place(0.1)),
             opacity: 0.8,
             full_bar: true,
+            bar_text: false,
             sound: 0.25,
             buzz: 0.75,
             right_wrist: true,

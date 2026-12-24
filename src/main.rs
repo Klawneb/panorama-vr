@@ -41,12 +41,13 @@ const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 11] = [
     (w!("Vibration"), Knob::Buzz, 0, 100, 0.01),
     (w!("Wrist twist"), Knob::WristAngle, 15, 90, 1.0),
 ];
-const SWITCHES: [(PCWSTR, Switch); 5] = [
+const SWITCHES: [(PCWSTR, Switch); 6] = [
     (w!("Keyboard"), Switch::Keyboard),
     (w!("Block game input while pointing"), Switch::BlockGame),
     (w!("Wrist menu on right hand"), Switch::RightWrist),
     (w!("Wrist menu while screens are hidden"), Switch::WristWhileHidden),
     (w!("Time in VR on wrist menu"), Switch::WristTimer),
+    (w!("Text on screen control buttons"), Switch::BarText),
 ];
 /// The engine changed something the window shows.
 const WM_VIEW: u32 = WM_APP;

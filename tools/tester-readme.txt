@@ -34,6 +34,7 @@ Screens keep facing you as you move them, unless you turn them a fair way. "Face
 far. Face me in a screen's controls turns it towards you where it is.
 
 The keyboard opens from the wrist menu. The small arrow on a screen's bottom edge opens its controls.
+Turn off "Text on buttons" in the settings to make those controls smaller, with just icons.
 If the wrist menu is hard to open, lower "Wrist twist" or press "Reset wrist menu" in the settings window.
 You can change the buttons in SteamVR's controller settings, under Panorama.
 

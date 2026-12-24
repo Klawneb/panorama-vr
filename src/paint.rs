@@ -420,7 +420,7 @@ impl Painter {
                     Look::Date => p.text(&item.text, &p.date, item.rect, DIM),
                     Look::Title => p.text(&item.text, &p.title, item.rect, TEXT),
                     Look::Heading => p.text(&item.text, &p.head, item.rect, DIM),
-                    Look::Button { icon, lit } | Look::Choice { icon, lit } => {
+                    Look::Button { icon, lit } | Look::Bare { icon, lit } | Look::Choice { icon, lit } => {
                         let (fill, ink) = match () {
                             _ if menu.is_down(i) => (DOWN, DARK),
                             _ if hover => (HOVER, TEXT),
@@ -433,6 +433,8 @@ impl Painter {
                             let down = if matches!(icon, Icon::Picture(_)) { 0.0 } else { 3.0 };
                             p.icon(icon, false, [inside[0], y + down, 44.0, h], ink);
                             p.text(&item.text, &p.left, [inside[0] + 62.0, y, inside[2] - 62.0, h], ink);
+                        } else if matches!(item.look, Look::Bare { .. }) {
+                            p.icon(icon, false, [x, y + 3.0, w, h], ink);
                         } else if h > 100.0 {
                             p.icon(icon, true, [x, y + 12.0, w, 50.0], ink);
                             p.text(&item.text, &p.caption, [x, y + h - 42.0, w, 34.0], ink);

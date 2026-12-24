@@ -49,11 +49,15 @@ fn main() -> windows::core::Result<()> {
         for step in 0..=4 {
             let mut m = menu::Menu::new(menu::BAR);
             m.out = step as f32 / 4.0;
-            m.back = menu::bar_back(m.eased(), above);
-            m.set(menu::bar(62.0, true, false, m.eased(), above));
+            m.back = menu::bar_back(m.eased(), above, true);
+            m.set(menu::bar(62.0, true, false, m.eased(), above, true));
             save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{}_{step}.bmp", if above { "above" } else { "below" }))?;
         }
     }
+    let mut m = menu::Menu::new(menu::BAR);
+    m.back = menu::bar_back(1.0, false, false);
+    m.set(menu::bar(62.0, true, false, 1.0, false, false));
+    save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_icons.bmp"))?;
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };
     // Whatever's open, to see real icons, but not what they're called.
