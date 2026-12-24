@@ -1,5 +1,33 @@
-//! Turns Valve's C header into slot indices and version strings, and puts the files SteamVR needs next to the exe.
+//! Turns Valve's C header into slot indices and version strings, puts the files SteamVR needs next to the exe, and gives it an icon.
 use std::{env, fmt::Write, fs, path::Path};
+
+/// Wraps an .ico file as a compiled Windows resource, which the linker puts in the exe. The icon's ID is 1.
+fn icon_resource(ico: &[u8]) -> Vec<u8> {
+    fn add(res: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
+        res.extend((data.len() as u32).to_le_bytes());
+        res.extend(32u32.to_le_bytes()); // Size of this header.
+        for v in [0xffff, kind, 0xffff, id, 0, 0, 0, 0, 0, 0, 0, 0] {
+            res.extend(v.to_le_bytes());
+        }
+        res.extend(data);
+        res.resize(res.len().next_multiple_of(4), 0);
+    }
+    const ICON: u16 = 3;
+    const GROUP: u16 = 14;
+    let mut res = Vec::new();
+    add(&mut res, 0, 0, &[]); // Every resource file starts with an empty one.
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let mut group = ico[..6].to_vec();
+    for (entry, id) in ico[6..].chunks(16).zip(1..=count) {
+        let at = |i: usize| u32::from_le_bytes(entry[i..i + 4].try_into().unwrap()) as usize;
+        add(&mut res, ICON, id, &ico[at(12)..at(12) + at(8)]);
+        // The same as in the file, but with an ID in place of the offset.
+        group.extend(&entry[..12]);
+        group.extend(id.to_le_bytes());
+    }
+    add(&mut res, GROUP, 1, &group);
+    res
+}
 
 fn main() {
     println!("cargo:rerun-if-changed=vendor/openvr");
@@ -27,6 +55,9 @@ fn main() {
     }
     let out_dir = env::var("OUT_DIR").unwrap();
     fs::write(Path::new(&out_dir).join("slots.rs"), out).unwrap();
+    let res = Path::new(&out_dir).join("icon.res");
+    fs::write(&res, icon_resource(&fs::read("assets/panorama.ico").unwrap())).unwrap();
+    println!("cargo:rustc-link-arg-bins={}", res.display());
     let bin = Path::new(&out_dir).ancestors().find(|p| p.ends_with("build")).and_then(Path::parent).unwrap();
     for dir in [bin.to_path_buf(), bin.join("examples")] {
         fs::create_dir_all(&dir).unwrap();

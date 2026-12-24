@@ -225,6 +225,8 @@ fn create_panel(commands: Sender<Command>, stats: Arc<Mutex<stats::Stats>>, view
             hInstance: hinst,
             lpszClassName: class,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
+            // Put there by build.rs.
+            hIcon: LoadIconW(Some(hinst), PCWSTR(1 as _)).unwrap_or_default(),
             hbrBackground: HBRUSH((COLOR_BTNFACE.0 + 1) as usize as *mut _),
             ..Default::default()
         });

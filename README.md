@@ -1,5 +1,7 @@
 # Panorama
 
+<img src="assets/icon.png" width="96" alt="">
+
 Your Windows desktop in SteamVR, on curved screens you can grab and move. It's a small native overlay written in Rust, built to keep the picture smooth while using little CPU and memory.
 
 - Show whole monitors or single windows, as many as you want, each with its own size, curve and opacity.
