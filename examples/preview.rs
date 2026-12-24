@@ -1,5 +1,5 @@
 //! Draws the keyboard and menus to BMP files, to look at it without a headset.
-use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::Settings, window};
+use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::{Part, Settings}, window};
 use windows::Win32::Graphics::Direct3D11::*;
 
 fn save(device: &ID3D11Device, texture: &ID3D11Texture2D, path: &str) -> windows::core::Result<()> {
@@ -45,22 +45,46 @@ fn main() -> windows::core::Result<()> {
     board.hover = [Some(20), Some(40)];
     save(&device, &painter.keyboard(&board, &labels)?, &format!("{folder}/keyboard_shift.bmp"))?;
     save(&device, &Painter::new(&kit, TAB)?.close_tab(true)?, &format!("{folder}/tab.bmp"))?;
+    let full = Settings::default();
     for above in [false, true] {
         for step in 0..=4 {
             let mut m = menu::Menu::new(menu::BAR);
             m.out = step as f32 / 4.0;
-            m.back = menu::bar_back(m.eased(), above, true);
-            m.set(menu::bar(62.0, true, false, m.eased(), above, true));
+            m.back = menu::bar_back(&full, m.eased(), above);
+            m.set(menu::bar(&full, 62.0, true, false, m.eased(), above));
             save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{}_{step}.bmp", if above { "above" } else { "below" }))?;
         }
     }
+    let icons = Settings { bar_text: false, ..Default::default() };
     for (name, tip, above) in [("", None, false), ("_wrap", Some(2), false), ("_face", Some(3), false), ("_close", Some(7), true)] {
         let mut m = menu::Menu::new(menu::BAR);
-        m.back = menu::bar_back(1.0, above, false);
-        m.set(menu::bar(62.0, true, false, 1.0, above, false));
+        m.back = menu::bar_back(&icons, 1.0, above);
+        m.set(menu::bar(&icons, 62.0, true, false, 1.0, above));
         (m.tip, m.hover[0]) = (tip, tip);
         save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_icons{name}.bmp"))?;
     }
+    // Some turned off, the rest moved about, and one being dragged.
+    let mut few = Settings::default();
+    for (part, on) in &mut few.bar {
+        *on = matches!(part, Part::Pin | Part::Source | Part::Close);
+    }
+    few.arrange(Part::Close, 1);
+    let mut one = Settings { bar_text: false, ..Default::default() };
+    one.bar.iter_mut().for_each(|b| b.1 = b.0 == Part::Pin);
+    for (name, s) in [("few", &few), ("one", &one)] {
+        let mut m = menu::Menu::new(menu::BAR);
+        m.back = menu::bar_back(s, 1.0, false);
+        m.set(menu::bar(s, 62.0, true, false, 1.0, false));
+        save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{name}.bmp"))?;
+    }
+    let mut m = menu::Menu::new(menu::PANEL);
+    m.set(menu::panel(&few));
+    m.step([None; 2], [false; 2]);
+    let [x, y, w, h] = m.items.iter().find(|i| i.text == "Move Pin").unwrap().rect;
+    for down in [0.0, 30.0] {
+        m.step([Some(glam::Vec2::new((x + w / 2.0) / m.size.0, (y + h / 2.0 + down) / m.size.1)), None], [true, false]);
+    }
+    save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_drag.bmp"))?;
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };
     // Whatever's open, to see real icons, but not what they're called.

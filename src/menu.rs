@@ -1,5 +1,5 @@
 //! Buttons, sliders and switches: what they are and how pointing at them works. No SteamVR or Windows calls.
-use crate::settings::{Knob, Settings, Switch};
+use crate::settings::{Knob, Part, Settings, Switch};
 use glam::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +23,8 @@ pub enum Action {
     Close,
     Set(Knob),
     Flip(Switch),
+    /// Move one of the bar's controls up or down the list of them.
+    Arrange(Part),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,6 +56,9 @@ pub enum Look {
     /// 0 to 1.
     Slider(f32),
     Switch(bool),
+    Check { icon: Icon, on: bool },
+    /// Drags the item after it, and itself, up and down between the places that other handles are.
+    Handle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +78,20 @@ pub enum Event {
     Press(usize),
     Click(Action),
     Slide(Knob, f32),
+    /// A hand has dragged something to this place in its list, counting from 0.
+    Arrange(usize, Part, usize),
+}
+
+/// A row that's being moved by its handle.
+#[derive(Clone, Copy)]
+struct Drag {
+    hand: usize,
+    /// The handle.
+    item: usize,
+    /// How far below the top of the row it's held.
+    grip: f32,
+    /// Where the top of the row is now.
+    top: f32,
 }
 
 #[derive(Default)]
@@ -86,6 +105,7 @@ pub struct Menu {
     pub hover: [Option<usize>; 2],
     /// The slider each hand is dragging, or the button it's holding down.
     held: [Option<usize>; 2],
+    drag: Option<Drag>,
     was: [bool; 2],
     /// Seconds each hand has pointed at the same thing.
     rest: [f32; 2],
@@ -157,11 +177,39 @@ impl Menu {
         })
     }
 
+    /// Whether an item is being dragged, so is drawn over the others.
+    pub fn lifted(&self, item: usize) -> bool {
+        self.drag.is_some_and(|d| item == d.item || item == d.item + 1)
+    }
+
+    /// Where an item is drawn, which is away from its place while it's being dragged.
+    pub fn rect(&self, item: usize) -> [f32; 4] {
+        let [x, y, w, h] = self.items[item].rect;
+        [x, self.drag.filter(|_| self.lifted(item)).map_or(y, |d| d.top), w, h]
+    }
+
+    /// Follows the hand with what it's dragging. Gives the place that should now be its own, if that's changed.
+    fn pull(&mut self, hand: usize, y: f32) -> Option<Event> {
+        let drag = self.drag.as_mut().filter(|d| d.hand == hand)?;
+        let Some(Item { rect, action: Some(Action::Arrange(part)), .. }) = self.items.get(drag.item) else { return None };
+        let mut places: Vec<f32> = self.items.iter().filter(|i| i.look == Look::Handle).map(|i| i.rect[1]).collect();
+        places.sort_by(f32::total_cmp);
+        let top = (y - drag.grip).clamp(places[0], places[places.len() - 1]).round();
+        self.dirty |= top != drag.top;
+        drag.top = top;
+        let away = |place: f32| (place - top).abs();
+        let to = (0..places.len()).min_by(|a, b| away(places[*a]).total_cmp(&away(places[*b])))?;
+        // Clearly nearer, so a shaky hand halfway between two doesn't keep swapping them.
+        (away(places[to]) + 12.0 < away(rect[1])).then_some(Event::Arrange(hand, *part, to))
+    }
+
     pub fn step(&mut self, aim: [Option<Vec2>; 2], trigger: [bool; 2]) -> Vec<Event> {
         let mut out = Vec::new();
         for hand in 0..2 {
             let point = aim[hand].map(|uv| uv * Vec2::from(self.size));
-            let over = point.and_then(|p| self.at(p));
+            // What's being dragged stays under the hand, whatever it passes.
+            let dragged = self.drag.filter(|d| d.hand == hand).map(|d| d.item);
+            let over = dragged.or_else(|| point.and_then(|p| self.at(p)));
             if over != self.hover[hand] {
                 self.hover[hand] = over;
                 self.rest[hand] = 0.0;
@@ -171,18 +219,30 @@ impl Menu {
                 }
             }
             let was = std::mem::replace(&mut self.was[hand], trigger[hand]);
+            let mut clicked = None;
             if !trigger[hand] {
                 self.dirty |= self.held[hand].take().is_some();
-            } else if !was && over.is_some() {
+                self.drag = self.drag.filter(|d| d.hand != hand);
+            } else if let (false, Some(i), Some(p)) = (was, over, point) {
+                let item = &self.items[i];
+                if item.look == Look::Handle {
+                    // One at a time.
+                    if self.drag.is_some() {
+                        continue;
+                    }
+                    self.drag = Some(Drag { hand, item: i, grip: p.y - item.rect[1], top: item.rect[1] });
+                } else if !matches!(item.look, Look::Slider(_)) {
+                    clicked = item.action.map(Event::Click);
+                }
                 self.held[hand] = over;
                 // They know what it does, so not until they come back to it.
                 self.rest[hand] = f32::NEG_INFINITY;
                 self.dirty = true;
                 out.push(Event::Press(hand));
-                let item = &self.items[over.unwrap()];
-                if !matches!(item.look, Look::Slider(_)) {
-                    out.extend(item.action.map(Event::Click));
-                }
+                out.extend(clicked);
+            }
+            if let Some(p) = point {
+                out.extend(self.pull(hand, p.y));
             }
             let Some((item, p)) = self.held[hand].and_then(|i| self.items.get(i)).zip(point) else { continue };
             if let (Look::Slider(now), Some(Action::Set(knob))) = (item.look, item.action) {
@@ -200,7 +260,7 @@ impl Menu {
 
     pub fn cancel(&mut self) {
         self.dirty |= self.hover != [None; 2] || self.held != [None; 2] || self.tip.is_some();
-        (self.rest, self.tip) = ([0.0; 2], None);
+        (self.rest, self.tip, self.drag) = ([0.0; 2], None, None);
         (self.hover, self.held, self.was) = ([None; 2], [None; 2], [true; 2]);
     }
 }
@@ -229,8 +289,11 @@ pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
 pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
 pub const WRIST: (u32, u32) = (710, 216);
-pub const PANEL: (u32, u32) = (1000, 1530);
-/// As wide as the settings.
+pub const PANEL: (u32, u32) = (1448, 1230);
+const PANEL_EDGE: f32 = 14.0;
+const COLUMN: f32 = 700.0;
+/// How wide the part of a row that drags it is.
+const HANDLE: f32 = 72.0;
 pub const SOURCES: (u32, u32) = (1000, 880);
 /// The part of that which scrolls. Eight rows fit.
 pub const LIST: [f32; 4] = [14.0, 90.0, 972.0, 776.0];
@@ -238,14 +301,15 @@ pub const LIST: [f32; 4] = [14.0, 90.0, 972.0, 776.0];
 const ROW: f32 = 98.0;
 /// How far the list goes for one notch of a mouse wheel.
 pub const NOTCH: f32 = 70.0;
-/// Big enough for the bar with text on its buttons. Without, it's narrower and in the middle.
+/// Big enough for the bar with every control and text on its buttons. With less, it's narrower and in the middle.
 pub const BAR: (u32, u32) = (1806, 178);
 const BAR_EDGE: f32 = 12.0;
 const BAR_GAP: f32 = 8.0;
 const CURVE_WIDE: f32 = 336.0;
-/// How wide each of the bar's buttons is with text, and without.
-const BUTTONS: [f32; 6] = [344.0, 200.0, 200.0, 164.0, 250.0, 200.0];
-const BARE: [f32; 6] = [100.0; 6];
+/// How wide the bar's buttons are without text.
+const BARE: f32 = 100.0;
+/// The bar's never narrower than this, so its arrow tab has an edge to grow from.
+const BAR_LEAST: f32 = 250.0;
 const SLIDE_SECONDS: f32 = 0.2;
 /// How long to point at a button without text before it says what it is.
 const TIP_SECONDS: f32 = 1.0;
@@ -273,84 +337,123 @@ pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Sett
     items
 }
 
+/// What a control on a screen's bar looks like, and how wide it is with text.
+fn describe(part: Part) -> (Icon, &'static str, f32) {
+    match part {
+        Part::Curve => (Icon::Glyph('\u{E9E9}'), "Curve", CURVE_WIDE),
+        Part::Wrap => (Icon::Wrap, "Wrap around me", 344.0),
+        Part::Face => (Icon::Glyph('\u{E77B}'), "Face me", 200.0),
+        Part::Source => (WINDOW, "Source", 200.0),
+        Part::Pin => (Icon::Glyph('\u{E718}'), "Pin", 164.0),
+        Part::Keyboard => (KEYBOARD, "Keyboard", 250.0),
+        Part::Close => (Icon::Glyph('\u{E711}'), "Close", 200.0),
+    }
+}
+
+/// The controls that are on, from left to right, and how wide each one is.
+fn parts(s: &Settings) -> impl Iterator<Item = (Part, f32)> + '_ {
+    let wide = |p| if s.bar_text || p == Part::Curve { describe(p).2 } else { BARE };
+    s.bar.iter().filter(|b| b.1).map(move |b| (b.0, wide(b.0)))
+}
+
+/// How wide those are together, without the edges.
+fn parts_wide(s: &Settings) -> f32 {
+    parts(s).map(|(_, w)| w + BAR_GAP).sum::<f32>() - BAR_GAP
+}
+
+/// Whether there's anything on screens' bars. If not, there's no need for them.
+pub fn has_bar(s: &Settings) -> bool {
+    parts(s).next().is_some()
+}
+
 /// The bar without its arrow tab. It's a drawer: shut, it's off the edge of the picture, behind the screen.
-/// `out` is how far it's open, 0 to 1, and `text` whether its buttons have any.
-pub fn bar_back(out: f32, above: bool, text: bool) -> [f32; 4] {
+/// `out` is how far it's open, 0 to 1.
+pub fn bar_back(s: &Settings, out: f32, above: bool) -> [f32; 4] {
     const TALL: f32 = 110.0;
     // Far enough to take its outline with it.
     let shut = (1.0 - out) * (TALL + 4.0);
-    let buttons = if text { BUTTONS } else { BARE };
-    let wide = BAR_EDGE * 2.0 + CURVE_WIDE + buttons.iter().map(|w| BAR_GAP + w).sum::<f32>();
+    let wide = (parts_wide(s) + BAR_EDGE * 2.0).max(BAR_LEAST);
     [(BAR.0 as f32 - wide) / 2.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, wide, TALL]
 }
 
-pub fn bar(arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool, text: bool) -> Vec<Item> {
-    let [left, top, wide, tall] = bar_back(out, above, text);
-    let row = |x, w| [x, top + BAR_EDGE, w, tall - BAR_EDGE * 2.0];
+pub fn bar(s: &Settings, arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool) -> Vec<Item> {
+    let [left, top, wide, tall] = bar_back(s, out, above);
     // On the side away from the screen, pointing the way it'll go.
     let tab = [left + wide / 2.0 - 75.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
     let arrow = Look::Arrow((out + above as u8 as f32) * 180.0);
-    let mut items = vec![
-        Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) },
-        slider(row(left + BAR_EDGE, CURVE_WIDE), "Curve", Knob::Arc, arc),
-    ];
-    let buttons = [
-        (Icon::Wrap, "Wrap around me", Action::Wrap, false),
-        (Icon::Glyph('\u{E77B}'), "Face me", Action::Face, false),
-        (WINDOW, "Source", Action::Sources, false),
-        (Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
-        (KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
-        (Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
-    ];
-    let mut x = left + BAR_EDGE + CURVE_WIDE + BAR_GAP;
-    for ((icon, name, action, lit), w) in buttons.into_iter().zip(if text { BUTTONS } else { BARE }) {
-        let look = if text { Look::Button { icon, lit } } else { Look::Bare { icon, lit } };
-        items.push(Item { action: Some(action), ..words(row(x, w), name, look) });
+    let mut items = vec![Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) }];
+    let mut x = left + (wide - parts_wide(s)) / 2.0;
+    for (part, w) in parts(s) {
+        let rect = [x, top + BAR_EDGE, w, tall - BAR_EDGE * 2.0];
         x += w + BAR_GAP;
+        let (action, lit) = match part {
+            Part::Curve => {
+                items.push(slider(rect, "Curve", Knob::Arc, arc));
+                continue;
+            }
+            Part::Wrap => (Action::Wrap, false),
+            Part::Face => (Action::Face, false),
+            Part::Source => (Action::Sources, false),
+            Part::Pin => (Action::Pin, pinned),
+            Part::Keyboard => (Action::Flip(Switch::Keyboard), keyboard),
+            Part::Close => (Action::Close, false),
+        };
+        let (icon, name, _) = describe(part);
+        let look = if s.bar_text { Look::Button { icon, lit } } else { Look::Bare { icon, lit } };
+        items.push(Item { action: Some(action), ..words(rect, name, look) });
     }
     items
 }
 
+/// In two columns. Every control keeps its place in the list this gives, wherever it's moved to on the panel, so a hand
+/// that's dragging one keeps hold of it.
 pub fn panel(s: &Settings) -> Vec<Item> {
-    const EDGE: f32 = 14.0;
     const GAP: f32 = 8.0;
-    let wide = PANEL.0 as f32 - EDGE * 2.0;
-    let mut items = vec![words([EDGE + SLIDER_INSET, 14.0, 600.0, 76.0], "Settings", Look::Title)];
-    let mut y = 90.0;
-    let heading = |items: &mut Vec<Item>, y: &mut f32, text| {
-        items.push(words([EDGE + SLIDER_INSET, *y, 600.0, 52.0], text, Look::Heading));
-        *y += 52.0;
+    const TALL: f32 = 78.0;
+    let mut items = vec![words([PANEL_EDGE + SLIDER_INSET, 14.0, 600.0, 76.0], "Settings", Look::Title)];
+    let heading = |items: &mut Vec<Item>, at: &mut Vec2, text| {
+        items.push(words([at.x + SLIDER_INSET, at.y, 600.0, 52.0], text, Look::Heading));
+        at.y += 52.0;
     };
-    let level = |items: &mut Vec<Item>, y: &mut f32, text, knob| {
-        items.push(slider([EDGE, *y, wide, 90.0], text, knob, s.knob(knob)));
-        *y += 90.0 + GAP;
+    let level = |items: &mut Vec<Item>, at: &mut Vec2, text, knob| {
+        items.push(slider([at.x, at.y, COLUMN, 90.0], text, knob, s.knob(knob)));
+        at.y += 90.0 + GAP;
     };
-    // Side by side if there are two.
-    let switches = |items: &mut Vec<Item>, y: &mut f32, all: &[(&str, Switch)]| {
-        let w = (wide - GAP * (all.len() - 1) as f32) / all.len() as f32;
-        for (i, (text, switch)) in all.iter().enumerate() {
-            let rect = [EDGE + i as f32 * (w + GAP), *y, w, 78.0];
-            items.push(Item { action: Some(Action::Flip(*switch)), ..words(rect, text, Look::Switch(s.switch(*switch))) });
-        }
-        *y += 78.0 + GAP;
+    let switch = |items: &mut Vec<Item>, at: &mut Vec2, text, switch| {
+        let look = Look::Switch(s.switch(switch));
+        items.push(Item { action: Some(Action::Flip(switch)), ..words([at.x, at.y, COLUMN, TALL], text, look) });
+        at.y += TALL + GAP;
     };
-    heading(&mut items, &mut y, "Pointing and moving");
-    level(&mut items, &mut y, "Glide", Knob::Glide);
-    level(&mut items, &mut y, "Keep level", Knob::Level);
-    level(&mut items, &mut y, "Face me", Knob::Face);
-    level(&mut items, &mut y, "Laser length", Knob::Laser);
-    level(&mut items, &mut y, "Cursor size", Knob::Cursor);
-    level(&mut items, &mut y, "Vibration", Knob::Buzz);
-    switches(&mut items, &mut y, &[("Block game input while pointing", Switch::BlockGame)]);
-    heading(&mut items, &mut y, "Screen controls");
-    switches(&mut items, &mut y, &[("Text on buttons", Switch::BarText)]);
-    heading(&mut items, &mut y, "Keyboard");
-    level(&mut items, &mut y, "Opacity", Knob::Opacity);
-    level(&mut items, &mut y, "Key sound", Knob::Sound);
-    heading(&mut items, &mut y, "Wrist menu");
-    level(&mut items, &mut y, "Twist range", Knob::WristAngle);
-    switches(&mut items, &mut y, &[("On right hand", Switch::RightWrist), ("With screens hidden", Switch::WristWhileHidden)]);
-    switches(&mut items, &mut y, &[("Show time in VR", Switch::WristTimer)]);
+    let at = &mut Vec2::new(PANEL_EDGE, 90.0);
+    heading(&mut items, at, "Pointing and moving");
+    level(&mut items, at, "Glide", Knob::Glide);
+    level(&mut items, at, "Keep level", Knob::Level);
+    level(&mut items, at, "Face me", Knob::Face);
+    level(&mut items, at, "Laser length", Knob::Laser);
+    level(&mut items, at, "Cursor size", Knob::Cursor);
+    level(&mut items, at, "Vibration", Knob::Buzz);
+    switch(&mut items, at, "Block game input while pointing", Switch::BlockGame);
+    heading(&mut items, at, "Wrist menu");
+    level(&mut items, at, "Twist range", Knob::WristAngle);
+    switch(&mut items, at, "On right hand", Switch::RightWrist);
+    switch(&mut items, at, "With screens hidden", Switch::WristWhileHidden);
+    switch(&mut items, at, "Show time in VR", Switch::WristTimer);
+
+    let at = &mut Vec2::new(PANEL.0 as f32 - PANEL_EDGE - COLUMN, 90.0);
+    heading(&mut items, at, "Keyboard");
+    level(&mut items, at, "Opacity", Knob::Opacity);
+    level(&mut items, at, "Key sound", Knob::Sound);
+    heading(&mut items, at, "Screen controls");
+    switch(&mut items, at, "Text on buttons", Switch::BarText);
+    for part in Part::ALL {
+        let (icon, name, _) = describe(part);
+        let row = s.bar.iter().position(|b| b.0 == part).unwrap_or(0);
+        let on = s.switch(Switch::Has(part));
+        let y = at.y + row as f32 * (TALL + GAP);
+        items.push(Item { action: Some(Action::Arrange(part)), ..words([at.x, y, HANDLE, TALL], &format!("Move {name}"), Look::Handle) });
+        let rest = [at.x + HANDLE + GAP, y, COLUMN - HANDLE - GAP, TALL];
+        items.push(Item { action: Some(Action::Flip(Switch::Has(part))), ..words(rest, name, Look::Check { icon, on }) });
+    }
     items
 }
 
@@ -380,6 +483,14 @@ pub fn most_scroll(rows: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn with_text(bar_text: bool) -> Settings {
+        Settings { bar_text, ..Default::default() }
+    }
+    /// The bar with every control.
+    fn full(arc: f32, pinned: bool, out: f32, above: bool, text: bool) -> Vec<Item> {
+        bar(&with_text(text), arc, pinned, false, out, above)
+    }
 
     fn choices(n: usize) -> Vec<(Icon, String, bool)> {
         (0..n).map(|i| (WINDOW, format!("Window {i}"), i == 0)).collect()
@@ -425,7 +536,7 @@ mod tests {
     #[test]
     fn everything_fits_and_nothing_overlaps() {
         let s = Settings::default();
-        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, bar(0.0, false, false, 1.0, false, true)), (BAR, bar(0.0, false, false, 1.0, true, true)), (BAR, bar(0.0, false, false, 1.0, false, false)), (PANEL, panel(&s))] {
+        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false)), (PANEL, panel(&s))] {
             for (i, a) in items.iter().enumerate() {
                 let [x, y, w, h] = a.rect;
                 assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 as f32 && y + h <= size.1 as f32, "{}", a.text);
@@ -439,9 +550,9 @@ mod tests {
 
     #[test]
     fn the_bar_is_smaller_without_text() {
-        let (full, small) = (bar_back(1.0, false, true), bar_back(1.0, false, false));
-        assert!(small[2] < full[2] * 0.6);
-        let (a, b) = (bar(0.0, true, false, 1.0, false, true), bar(0.0, true, false, 1.0, false, false));
+        let (large, small) = (bar_back(&with_text(true), 1.0, false), bar_back(&with_text(false), 1.0, false));
+        assert!(small[2] < large[2] * 0.6);
+        let (a, b) = (full(0.0, true, 1.0, false, true), full(0.0, true, 1.0, false, false));
         assert!(a.iter().map(|i| (&i.text, i.action)).eq(b.iter().map(|i| (&i.text, i.action))), "all the same buttons");
         // Nothing to press where the longer one would be.
         let mut m = ready(BAR, b);
@@ -450,9 +561,71 @@ mod tests {
     }
 
     #[test]
+    fn the_bar_has_the_chosen_controls_in_order() {
+        let names = |s: &Settings| bar(s, 0.0, false, false, 1.0, false).iter().skip(1).map(|i| i.text.clone()).collect::<Vec<_>>();
+        for text in [true, false] {
+            let mut s = with_text(text);
+            s.bar.iter_mut().for_each(|b| b.1 = matches!(b.0, Part::Curve | Part::Pin | Part::Close));
+            s.arrange(Part::Close, 0);
+            assert_eq!(names(&s), ["Close", "Curve", "Pin"]);
+            for alone in Part::ALL {
+                s.bar.iter_mut().for_each(|b| b.1 = b.0 == alone);
+                let [left, _, wide, _] = bar_back(&s, 1.0, false);
+                let items = bar(&s, 0.0, false, false, 1.0, false);
+                assert!(has_bar(&s) && items.len() == 2);
+                for i in items {
+                    let (a, b) = (i.rect[0] - left, left + wide - i.rect[0] - i.rect[2]);
+                    assert!(a >= BAR_EDGE && (a - b).abs() < 0.01, "{} in the middle", i.text);
+                }
+            }
+            s.bar.iter_mut().for_each(|b| b.1 = false);
+            assert!(!has_bar(&s));
+        }
+    }
+
+    #[test]
+    fn dragging_a_handle_moves_its_row() {
+        let mut s = Settings::default();
+        let mut m = ready(PANEL, panel(&s));
+        let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
+        let (wrap, close) = (find(&m, "Move Wrap around me"), find(&m, "Move Close"));
+        let spot = |m: &Menu, i: usize, down: f32| at(m, i, 0.5).map(|p| p + Vec2::new(0.0, down / m.size.1));
+        let pitch = m.items[find(&m, "Move Face me")].rect[1] - m.items[wrap].rect[1];
+        let start = spot(&m, wrap, 0.0).unwrap();
+        let below = |rows: f32| Some(start + Vec2::new(0.0, rows * pitch / PANEL.1 as f32));
+
+        assert_eq!(m.step([below(0.0), None], [true, false]), [Event::Hover(0), Event::Press(0)], "no click");
+        assert!(m.lifted(wrap) && m.lifted(wrap + 1) && !m.lifted(wrap + 2));
+        assert!(m.step([below(0.5), None], [true, false]).is_empty(), "not until it's clearly nearer the next");
+        assert_eq!(m.rect(wrap)[1], m.rect(wrap + 1)[1]);
+        assert!((m.rect(wrap)[1] - m.items[wrap].rect[1] - pitch / 2.0).abs() < 1.0, "follows the hand");
+        for (rows, to) in [(0.7, 2), (2.1, 3), (50.0, 6), (-50.0, 0), (0.0, 1), (3.0, 4)] {
+            assert_eq!(m.step([below(rows), None], [true, false]), [Event::Arrange(0, Part::Wrap, to)]);
+            s.arrange(Part::Wrap, to);
+            m.set(panel(&s));
+            assert_eq!(s.bar[to].0, Part::Wrap);
+            assert!(m.step([below(rows), None], [true, false]).is_empty(), "settled");
+        }
+        // The other hand can't drag one too, and losing the panel for a moment doesn't drop it.
+        let other = spot(&m, close, 0.0);
+        assert_eq!(m.step([None, other], [true, true]), [Event::Hover(1)]);
+        assert!(m.lifted(wrap) && !m.lifted(close));
+        m.step([below(3.0), None], [false; 2]);
+        assert!(!m.lifted(wrap) && m.rect(wrap) == m.items[wrap].rect);
+    }
+
+    #[test]
+    fn ticking_a_control_is_a_click() {
+        let mut m = ready(PANEL, panel(&Settings::default()));
+        let pin = m.items.iter().position(|i| i.text == "Pin").unwrap();
+        let events = m.step([at(&m, pin, 0.5), None], [true, false]);
+        assert!(events.contains(&Event::Click(Action::Flip(Switch::Has(Part::Pin)))));
+    }
+
+    #[test]
     fn a_button_without_text_says_what_it_is_after_a_second() {
         for text in [false, true] {
-            let mut m = ready(BAR, bar(0.0, false, false, 1.0, false, text));
+            let mut m = ready(BAR, full(0.0, false, 1.0, false, text));
             let mut point = |i: usize, trigger: bool, seconds: f32| {
                 m.step([None, at(&m, i, 0.5)], [false, trigger]);
                 m.wait(seconds);
@@ -474,7 +647,7 @@ mod tests {
 
     #[test]
     fn a_button_clicks_once_per_press() {
-        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false, true));
+        let mut m = ready(BAR, full(0.0, false, 1.0, false, true));
         let aim = [at(&m, 5, 0.5), None];
         assert_eq!(m.step(aim, [true, false]), [Event::Hover(0), Event::Press(0), Event::Click(Action::Pin)]);
         assert!(m.step(aim, [true, false]).is_empty());
@@ -484,14 +657,14 @@ mod tests {
 
     #[test]
     fn trigger_held_before_arriving_does_nothing() {
-        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false, true));
+        let mut m = ready(BAR, full(0.0, false, 1.0, false, true));
         m.step([None; 2], [true, false]);
         assert_eq!(m.step([at(&m, 6, 0.5), None], [true, false]), [Event::Hover(0)]);
     }
 
     #[test]
     fn sliders_follow_the_hand_even_past_their_ends() {
-        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false, true));
+        let mut m = ready(BAR, full(0.0, false, 1.0, false, true));
         assert!(m.step([at(&m, 1, 0.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 90.0)));
         assert!(m.step([at(&m, 1, 1.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 180.0)));
         assert!(m.holding(0));
@@ -504,8 +677,8 @@ mod tests {
         for above in [false, true] {
             let mut m = Menu::new(BAR);
             let set = |m: &mut Menu| {
-                m.back = bar_back(m.eased(), above, true);
-                m.set(bar(90.0, false, false, m.eased(), above, true));
+                m.back = bar_back(&with_text(true), m.eased(), above);
+                m.set(full(90.0, false, m.eased(), above, true));
             };
             set(&mut m);
             m.step([None; 2], [false; 2]);
@@ -536,11 +709,11 @@ mod tests {
 
     #[test]
     fn unchanged_contents_are_not_redrawn() {
-        let mut m = ready(BAR, bar(10.0, false, false, 1.0, false, true));
+        let mut m = ready(BAR, full(10.0, false, 1.0, false, true));
         m.dirty = false;
-        m.set(bar(10.0, false, false, 1.0, false, true));
+        m.set(full(10.0, false, 1.0, false, true));
         assert!(!m.dirty);
-        m.set(bar(10.0, true, false, 1.0, false, true));
+        m.set(full(10.0, true, 1.0, false, true));
         assert!(m.dirty);
     }
 }

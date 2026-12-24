@@ -2,7 +2,7 @@
 use crate::capture;
 use crate::clock;
 use crate::cursor::{Cursors, Pointer};
-use crate::floating::{linger, Panel, Tab, PANEL_WIDTHS};
+use crate::floating::{linger, Panel, Tab, PANEL_PIXEL, PANEL_WIDTHS};
 use crate::input::Input;
 use crate::interact::{scroll_speed, share_sticks, Effect, Hand, Hit, Interaction, Pose, Upright};
 use crate::laser::{End, Laser};
@@ -440,6 +440,10 @@ impl Engine {
             match event {
                 Event::Click(a) => self.act(a, screen)?,
                 Event::Slide(k, v) => self.set_on(k, v, screen)?,
+                Event::Arrange(_, part, to) => {
+                    self.settings.arrange(part, to);
+                    self.save();
+                }
                 _ => {}
             }
         }
@@ -517,7 +521,7 @@ impl Engine {
             let near = on.iter().flatten().any(|o| o.0 == Target::Screen(i) || o.0 == Target::Bar(i));
             let was = s.bar_linger;
             s.bar_linger = linger(was, near, dt);
-            if s.bar_linger > 0.0 {
+            if s.bar_linger > 0.0 && menu::has_bar(&self.settings) {
                 // Decided once each time, or it would jump about as the viewer moves.
                 if was <= 0.0 || !s.bar.shown {
                     let below = screen::bar_place(&s.placement, s.aspect(), false);
@@ -533,8 +537,8 @@ impl Engine {
                 // Already how it should be when it appears.
                 s.bar.menu.slide(self.settings.full_bar, if s.bar.shown { dt } else { 1.0 });
                 let out = s.bar.menu.eased();
-                s.bar.menu.back = menu::bar_back(out, s.bar_above, self.settings.bar_text);
-                s.bar.set(menu::bar(saved.arc, saved.pinned, self.typing.open, out, s.bar_above, self.settings.bar_text))?;
+                s.bar.menu.back = menu::bar_back(&self.settings, out, s.bar_above);
+                s.bar.set(menu::bar(&self.settings, saved.arc, saved.pinned, self.typing.open, out, s.bar_above))?;
                 // The same circle as the screen, so they stay joined all the way along.
                 s.bar.bend(saved.arc * s.bar.placement.width / s.placement.width)?;
                 s.bar.show()?;
@@ -776,7 +780,7 @@ impl Engine {
                 self.show()
             }
             Action::Flip(s) => self.switch(s, !self.settings.switch(s)),
-            Action::Set(_) => Ok(()),
+            Action::Set(_) | Action::Arrange(_) => Ok(()),
         }
     }
 
@@ -788,6 +792,7 @@ impl Engine {
             Switch::WristTimer => self.settings.wrist_timer = on,
             Switch::FullBar => self.settings.full_bar = on,
             Switch::BarText => self.settings.bar_text = on,
+            Switch::Has(part) => self.settings.bar.iter_mut().filter(|b| b.0 == part).for_each(|b| b.1 = on),
             Switch::RightWrist => {
                 self.hide_wrist()?;
                 self.settings.right_wrist = on;
@@ -973,10 +978,11 @@ impl Engine {
         if !self.visible {
             self.show()?;
         }
-        let mut panel = Panel::new(&self.vr, &self.kit, "panorama.settings", if matches!(sheet, Sheet::Settings) { menu::PANEL } else { menu::SOURCES }, 1)?;
+        let size = if matches!(sheet, Sheet::Settings) { menu::PANEL } else { menu::SOURCES };
+        let mut panel = Panel::new(&self.vr, &self.kit, "panorama.settings", size, 1)?;
         panel.mover.widths = PANEL_WIDTHS;
         panel.mover.glide_seconds = self.settings.glide;
-        panel.placement.width = 0.55;
+        panel.placement.width = size.0 as f32 * PANEL_PIXEL;
         panel.placement.pose = self.panel_place();
         panel.place()?;
         panel.set(sheet.items(&self.settings))?;
@@ -1160,6 +1166,7 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::interact::Placement;
+    use crate::settings::Part;
     use windows::core::w;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -1378,6 +1385,31 @@ mod tests {
         e.aim_item(&p, menu::PANEL, &items, "Laser length", 0.3);
         e.click();
         assert!((e.settings.laser - 0.3).abs() < 0.02, "{}", e.settings.laser);
+        // Choosing and moving the bar's controls
+        for on in [false, true] {
+            e.aim_item(&p, menu::PANEL, &items, "Pin", 0.5);
+            e.click();
+            assert_eq!(e.settings.switch(Switch::Has(Part::Pin)), on);
+        }
+        e.aim_item(&p, menu::PANEL, &items, "Move Pin", 0.5);
+        e.trigger(true);
+        e.aim_item(&p, menu::PANEL, &items, "Move Wrap around me", 0.5);
+        e.trigger(false);
+        assert_eq!(e.settings.bar[1].0, Part::Pin);
+        assert!(e.panel.as_ref().unwrap().0.placement.pose == p.pose, "the panel itself stays put");
+        for b in &mut e.settings.bar {
+            b.1 = false;
+        }
+        let (screen, aspect) = (e.screens[0].placement, e.screens[0].aspect());
+        let aside = Pose { pos: p.pose.pos + Vec3::X * 5.0, ..p.pose };
+        e.panel.as_mut().unwrap().0.placement.pose = aside;
+        e.aim(&screen, aspect, 0.5, 0.5);
+        assert!(!e.screens[0].bar.shown, "nothing to open");
+        e.settings.bar = Settings::default().bar;
+        e.run_for(2);
+        assert!(e.screens[0].bar.shown);
+        e.panel.as_mut().unwrap().0.placement.pose = p.pose;
+        e.aim_item(&p, menu::PANEL, &items, "Laser length", 0.3);
         let (tab, width) = typing::closer_place(&p, menu::PANEL.0 as f32 / menu::PANEL.1 as f32, menu::PANEL.0);
         e.aim(&Placement { pose: tab, width }, 1.0, 0.5, 0.5);
         e.click();

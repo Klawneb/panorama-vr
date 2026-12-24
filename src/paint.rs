@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 
 /// In Windows' icon font.
 const CLOSE: char = '\u{E711}';
+const TICK: char = '\u{E73E}';
 
 /// Pixels per key unit.
 const UNIT: f32 = 100.0;
@@ -400,9 +401,12 @@ impl Painter {
             } else {
                 p.plate(menu.back);
             }
-            for (i, item) in menu.items.iter().enumerate() {
+            // What's being dragged goes over the rest.
+            let all = || 0..menu.items.len();
+            for i in all().filter(|i| !menu.lifted(*i)).chain(all().filter(|i| menu.lifted(*i))) {
+                let (item, rect) = (&menu.items[i], menu.rect(i));
                 let hover = menu.hover.contains(&Some(i));
-                let [x, y, w, h] = item.rect;
+                let [x, y, w, h] = rect;
                 let listed = matches!(item.look, Look::Choice { .. });
                 if listed && (y + h <= LIST[1] || y >= LIST[1] + LIST[3]) {
                     continue;
@@ -416,10 +420,10 @@ impl Painter {
                 let inside = [x + inset, y, w - inset * 2.0, h];
                 match item.look {
                     Look::Arrow(_) => {}
-                    Look::Clock => p.text(&item.text, &p.clock, item.rect, TEXT),
-                    Look::Date => p.text(&item.text, &p.date, item.rect, DIM),
-                    Look::Title => p.text(&item.text, &p.title, item.rect, TEXT),
-                    Look::Heading => p.text(&item.text, &p.head, item.rect, DIM),
+                    Look::Clock => p.text(&item.text, &p.clock, rect, TEXT),
+                    Look::Date => p.text(&item.text, &p.date, rect, DIM),
+                    Look::Title => p.text(&item.text, &p.title, rect, TEXT),
+                    Look::Heading => p.text(&item.text, &p.head, rect, DIM),
                     Look::Button { icon, lit } | Look::Bare { icon, lit } | Look::Choice { icon, lit } => {
                         let (fill, ink) = match () {
                             _ if menu.is_down(i) => (DOWN, DARK),
@@ -427,7 +431,7 @@ impl Painter {
                             _ if lit => (LATCHED, TEXT),
                             _ => (KEY, TEXT),
                         };
-                        p.tile(item.rect, ROUND, fill);
+                        p.tile(rect, ROUND, fill);
                         if listed {
                             // The font's icons sit a little high.
                             let down = if matches!(icon, Icon::Picture(_)) { 0.0 } else { 3.0 };
@@ -446,9 +450,35 @@ impl Painter {
                             p.text(&item.text, &p.menu, [left + 48.0, y, words, h], ink);
                         }
                     }
-                    Look::Thumb => p.tile(item.rect, w / 2.0, HOVER),
+                    Look::Handle => {
+                        if let Some(row) = menu.items.get(i + 1).filter(|_| menu.lifted(i)) {
+                            let wide = row.rect[0] + row.rect[2] - x;
+                            p.tile([x - 5.0, y - 5.0, wide + 10.0, h + 10.0], ROUND + 5.0, DIM);
+                            p.tile([x - 3.0, y - 3.0, wide + 6.0, h + 6.0], ROUND + 3.0, BACK);
+                        }
+                        let (fill, ink) = if menu.is_down(i) { (DOWN, DARK) } else if hover { (HOVER, TEXT) } else { (KEY, DIM) };
+                        p.tile(rect, ROUND, fill);
+                        for dot in 0..6 {
+                            let (dx, dy) = ((dot % 2) as f32 * 16.0 - 8.0, (dot / 2) as f32 * 16.0 - 16.0);
+                            p.tile([x + w / 2.0 + dx - 3.5, y + h / 2.0 + dy - 3.5, 7.0, 7.0], 3.5, ink);
+                        }
+                    }
+                    Look::Check { icon, on } => {
+                        p.tile(rect, ROUND, if hover { HOVER } else { KEY });
+                        let ink = if on { TEXT } else { DIM };
+                        p.icon(icon, false, [inside[0], y + 3.0, 44.0, h], ink);
+                        p.text(&item.text, &p.left, [inside[0] + 62.0, y, inside[2] - 62.0, h], ink);
+                        let tick = [x + w - inset - 42.0, y + h / 2.0 - 21.0, 42.0, 42.0];
+                        p.tile(tick, 9.0, if on { ACCENT } else { DIM });
+                        if on {
+                            p.icon(Icon::Glyph(TICK), false, [tick[0], tick[1] + 2.0, 42.0, 42.0], DARK);
+                        } else {
+                            p.tile([tick[0] + 3.0, tick[1] + 3.0, 36.0, 36.0], 6.0, BACK);
+                        }
+                    }
+                    Look::Thumb => p.tile(rect, w / 2.0, HOVER),
                     Look::Slider(v) => {
-                        p.tile(item.rect, ROUND, if hover { HOVER } else { KEY });
+                        p.tile(rect, ROUND, if hover { HOVER } else { KEY });
                         let words = [inside[0], y + 6.0, inside[2], h * 0.6];
                         p.text(&item.text, &p.left, words, TEXT);
                         p.text(&item.value, &p.right, words, TEXT);
@@ -458,7 +488,7 @@ impl Painter {
                         p.tile([at - 11.0, line - 11.0, 22.0, 22.0], 11.0, TEXT);
                     }
                     Look::Switch(on) => {
-                        p.tile(item.rect, ROUND, if hover { HOVER } else { KEY });
+                        p.tile(rect, ROUND, if hover { HOVER } else { KEY });
                         p.text(&item.text, &p.left, inside, TEXT);
                         let (sx, sy) = (x + w - inset - 76.0, y + h / 2.0 - 21.0);
                         p.tile([sx, sy, 76.0, 42.0], 21.0, if on { ACCENT } else { BACK });

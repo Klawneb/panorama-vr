@@ -65,6 +65,53 @@ pub enum Switch {
     WristTimer,
     FullBar,
     BarText,
+    /// Whether screens' bars have this control.
+    Has(Part),
+}
+
+/// The controls a screen's bar can have.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Curve,
+    Wrap,
+    Face,
+    Source,
+    Pin,
+    Keyboard,
+    Close,
+}
+
+impl Part {
+    /// In the order they start in.
+    pub const ALL: [Part; 7] = [Part::Curve, Part::Wrap, Part::Face, Part::Source, Part::Pin, Part::Keyboard, Part::Close];
+
+    /// What it's called in the settings file.
+    fn key(self) -> &'static str {
+        match self {
+            Part::Curve => "curve",
+            Part::Wrap => "wrap",
+            Part::Face => "face",
+            Part::Source => "source",
+            Part::Pin => "pin",
+            Part::Keyboard => "keyboard",
+            Part::Close => "close",
+        }
+    }
+}
+
+/// Reads names in order, with a minus before those that are turned off. Any it doesn't mention go on the end.
+fn read_parts(text: &str) -> [(Part, bool); 7] {
+    let named = text.split_whitespace().filter_map(|word| {
+        let name = word.trim_start_matches('-');
+        Part::ALL.into_iter().find(|p| p.key() == name).map(|p| (p, name == word))
+    });
+    let mut all: Vec<(Part, bool)> = Vec::new();
+    for (part, on) in named.chain(Part::ALL.map(|p| (p, true))) {
+        if !all.iter().any(|a| a.0 == part) {
+            all.push((part, on));
+        }
+    }
+    all.try_into().unwrap()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +161,8 @@ pub struct Settings {
     pub full_bar: bool,
     /// Whether the buttons on those have text, or just icons.
     pub bar_text: bool,
+    /// Those controls from left to right, and whether each is there. Every one is always listed once.
+    pub bar: [(Part, bool); 7],
     /// Key click volume.
     pub sound: f32,
     /// Vibration strength. 0.5 is normal.
@@ -145,6 +194,7 @@ impl Default for Settings {
             opacity: 1.0,
             full_bar: false,
             bar_text: true,
+            bar: Part::ALL.map(|p| (p, true)),
             sound: 0.5,
             buzz: 0.5,
             right_wrist: false,
@@ -212,6 +262,18 @@ impl Settings {
             Switch::WristTimer => self.wrist_timer,
             Switch::FullBar => self.full_bar,
             Switch::BarText => self.bar_text,
+            Switch::Has(part) => self.bar.contains(&(part, true)),
+        }
+    }
+
+    /// Moves one of the bar's controls to a place in the order, and the ones between along to make room.
+    pub fn arrange(&mut self, part: Part, to: usize) {
+        let Some(from) = self.bar.iter().position(|b| b.0 == part) else { return };
+        let to = to.min(self.bar.len() - 1);
+        if from < to {
+            self.bar[from..=to].rotate_left(1);
+        } else {
+            self.bar[to..=from].rotate_right(1);
         }
     }
 
@@ -233,6 +295,10 @@ impl Settings {
                 if let (Some(screen), Some((exe, title))) = (s.screens.last_mut(), value.trim().split_once('|')) {
                     screen.window = Some(Name { exe: exe.into(), title: title.into() });
                 }
+                continue;
+            }
+            if key.trim() == "bar_controls" {
+                s.bar = read_parts(value);
                 continue;
             }
             let n: Vec<f32> = value.split_whitespace().filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
@@ -332,6 +398,7 @@ impl Settings {
         ] {
             t += &format!("{key} = {value}\n");
         }
+        t += &format!("bar_controls = {}\n", self.bar.map(|(p, on)| format!("{}{}", if on { "" } else { "-" }, p.key())).join(" "));
         t += &format!("wrist_place = {}\n", pose(&self.wrist_place));
         if let Some(Pose { pos: p, rot: r }) = &self.keyboard_place {
             t += &format!("keyboard_position = {} {} {}\nkeyboard_rotation = {} {} {} {}\n", p.x, p.y, p.z, r.x, r.y, r.z, r.w);
@@ -368,6 +435,7 @@ mod tests {
             opacity: 0.8,
             full_bar: true,
             bar_text: false,
+            bar: [(Part::Pin, true), (Part::Curve, false), (Part::Wrap, true), (Part::Close, true), (Part::Face, false), (Part::Source, true), (Part::Keyboard, true)],
             sound: 0.25,
             buzz: 0.75,
             right_wrist: true,
@@ -427,6 +495,27 @@ mod tests {
         let s = Settings { screens: vec![window], ..Default::default() };
         assert!(s.clone().with_monitor(None).screens[0].window.is_some());
         assert!(s.with_monitor(Some(1)).screens[0].shows(1));
+    }
+
+    #[test]
+    fn every_bar_control_is_listed_once_whatever_the_file_says() {
+        let s = Settings::parse("bar_controls = pin -curve 7 pin nonsense -- close");
+        let rest = [Part::Wrap, Part::Face, Part::Source, Part::Keyboard].map(|p| (p, true));
+        assert_eq!(s.bar[..3], [(Part::Pin, true), (Part::Curve, false), (Part::Close, true)]);
+        assert_eq!(s.bar[3..], rest);
+        assert_eq!(Settings::parse("bar_controls =").bar, Settings::default().bar);
+    }
+
+    #[test]
+    fn moving_a_bar_control_shifts_the_ones_between() {
+        let mut s = Settings::default();
+        let order = |s: &Settings| s.bar.map(|b| b.0.key()).join(" ");
+        s.arrange(Part::Wrap, 4);
+        assert_eq!(order(&s), "curve face source pin wrap keyboard close");
+        s.arrange(Part::Close, 0);
+        assert_eq!(order(&s), "close curve face source pin wrap keyboard");
+        s.arrange(Part::Close, 99);
+        assert_eq!(order(&s), "curve face source pin wrap keyboard close");
     }
 
     #[test]

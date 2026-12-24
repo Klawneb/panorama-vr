@@ -129,6 +129,7 @@ impl Panel {
             match e {
                 Event::Hover(h) => buzz(*h, 0.08),
                 Event::Press(h) => buzz(*h, 0.3),
+                Event::Arrange(h, ..) => buzz(*h, 0.15),
                 _ => {}
             }
         }
@@ -203,5 +204,7 @@ pub fn linger(left: f32, pointed: bool, dt: f32) -> f32 {
     if pointed { 1.0 } else { (left - dt).max(0.0) }
 }
 
+/// How wide a pixel of the settings panel is to begin with.
+pub const PANEL_PIXEL: f32 = 0.55 / 1000.0;
 /// Sizes the settings panel can be.
 pub const PANEL_WIDTHS: (f32, f32) = (WIDTH_RANGE.0, 1.5);
