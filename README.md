@@ -2,7 +2,7 @@
 
 Panorama is a lightweight desktop overlay for SteamVR on Windows 11. It displays monitors and individual application windows as curved, repositionable screens inside any SteamVR application, with laser pointer input and a full virtual keyboard.
 
-It is designed to leave system resources to the game: **about 65 MB of RAM and under 2% of a single CPU core** while displaying a monitor. Panorama is a single native process, written in Rust directly on the Windows and OpenVR APIs, with no game engine or embedded browser.
+It is designed to leave system resources to the game: **about 65 MB of RAM and under 2% of a single CPU core** while displaying a monitor. Panorama is a single native process, written in Rust directly on the Windows and OpenVR APIs.
 
 **[Download the latest release](../../releases/latest)**
 
