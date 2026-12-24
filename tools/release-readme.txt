@@ -1,4 +1,4 @@
-PANORAMA (test version)
+PANORAMA
 Your desktop in SteamVR.
 
 You need

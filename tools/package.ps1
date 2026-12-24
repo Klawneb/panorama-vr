@@ -19,10 +19,11 @@ try {
 
     Copy-Item target\package\release\panorama.exe, vendor\openvr\openvr_api.dll, assets\panorama.vrmanifest $folder
     Copy-Item assets\input\*.json "$folder\input"
-    Copy-Item tools\tester-readme.txt "$folder\README.txt"
+    Copy-Item tools\release-readme.txt "$folder\README.txt"
 
     # Their licences ask for these to go along with the exe.
-    $licences = @("OpenVR`n`n" + (Get-Content vendor\openvr\LICENSE -Raw))
+    $licences = @("Panorama`n`n" + (Get-Content LICENSE -Raw))
+    $licences += "OpenVR`n`n" + (Get-Content vendor\openvr\LICENSE -Raw)
     foreach ($p in $info.packages | Where-Object name -ne 'panorama' | Sort-Object name) {
         $files = @(Get-ChildItem (Split-Path $p.manifest_path) -File | Where-Object Name -match '^licen[sc]e')
         $mit = @($files | Where-Object Name -match 'mit')
