@@ -150,6 +150,11 @@ pub fn standard(i: usize) -> Result<Picture> {
     drawn.map(|p| Picture { scale: 1.0, ..p })
 }
 
+/// An app's icon, which Windows keeps the same way as a pointer.
+pub fn icon(handle: HICON) -> Option<Picture> {
+    draw(HCURSOR(handle.0), 1, 1.0).ok()
+}
+
 /// Any other pointer, at the size it was made.
 fn picture(handle: HCURSOR) -> Result<Picture> {
     draw(handle, 1, 1.0)

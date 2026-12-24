@@ -1,5 +1,5 @@
 //! Draws the keyboard and menus to BMP files, to look at it without a headset.
-use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::Settings};
+use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::Settings, window};
 use windows::Win32::Graphics::Direct3D11::*;
 
 fn save(device: &ID3D11Device, texture: &ID3D11Texture2D, path: &str) -> windows::core::Result<()> {
@@ -56,9 +56,23 @@ fn main() -> windows::core::Result<()> {
     }
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };
+    // Whatever's open, to see real icons, but not what they're called.
+    let open = window::list();
+    let start = std::time::Instant::now();
+    let icons = window::icons(open.iter().map(|w| w.handle).collect()).into_iter().map(|(i, image)| {
+        println!("icon for {}: {:?} after {:.0} ms", open[i].name.exe, image.size, start.elapsed().as_secs_f32() * 1000.0);
+        kit.keep_picture(i, &image)
+    });
+    icons.collect::<windows::core::Result<Vec<_>>>()?;
+    println!("{} windows", open.len());
+    let sources: Vec<_> = (1..=open.len() + 2)
+        .map(|i| if i < 3 { (menu::MONITOR, format!("Monitor {i}"), i == 1) } else { (menu::Icon::Picture(i - 3), ["Notes", "A page with a title that goes on for much longer than there's room for - Browser"][i % 2].into(), false) })
+        .collect();
     for (name, size, items) in [
-        ("wrist", menu::WRIST, menu::wrist(&time, &date, &clock::in_vr(clock::vr_started().elapsed()), true, &settings, false, false)),
+        ("wrist", menu::WRIST, menu::wrist(&time, &date, &clock::in_vr(clock::vr_started().elapsed()), true, &settings, false)),
         ("settings", menu::PANEL, menu::panel(&settings)),
+        ("sources", menu::SOURCES, menu::sources(&sources, 0.0)),
+        ("sources_end", menu::SOURCES, menu::sources(&sources, menu::most_scroll(sources.len()))),
     ] {
         let mut m = menu::Menu::new(size);
         m.set(items);

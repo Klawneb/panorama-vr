@@ -4,23 +4,25 @@ use crate::clock;
 use crate::cursor::{Cursors, Pointer};
 use crate::floating::{linger, Panel, Tab, PANEL_WIDTHS};
 use crate::input::Input;
-use crate::interact::{share_sticks, Effect, Hand, Hit, Interaction, Pose, Upright};
+use crate::interact::{scroll_speed, share_sticks, Effect, Hand, Hit, Interaction, Pose, Upright};
 use crate::laser::{End, Laser};
-use crate::menu::{self, Action, Event};
-use crate::monitor::{self, Monitor};
+use crate::menu::{self, Action, Event, Icon};
+use crate::monitor;
 use crate::mouse;
 use crate::paint::{Kit, KEYBOARD};
-use crate::screen::{self, Screen};
+use crate::screen::{self, Screen, Showing};
 use crate::settings::{Knob, SavedScreen, Settings, Switch, MAX_ARC, WRIST_WIDTHS};
 use crate::stats::{self, Stats};
 use crate::typing::{self, Feel, Typing};
 use crate::vr::{self, Result, Vr};
+use crate::window::{self, Image, Window};
 use crate::wrist;
 use glam::{Quat, Vec2, Vec3};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 /// Between looks at the controllers while nothing's being used. Asking SteamVR about them is most of what we cost.
@@ -81,6 +83,38 @@ impl Target {
     }
 }
 
+/// Something a screen can show.
+#[derive(Clone)]
+enum Source {
+    Monitor(usize),
+    Window(Window),
+}
+
+/// What the panel is showing.
+enum Sheet {
+    Settings,
+    /// What the screen could show, with how each is listed.
+    Sources {
+        screen: usize,
+        all: Vec<Source>,
+        rows: Vec<(Icon, String, bool)>,
+        scroll: f32,
+        /// Windows' icons as they're found, numbered from the first window.
+        icons: Receiver<(usize, Image)>,
+        /// How many rows come before the first window.
+        monitors: usize,
+    },
+}
+
+impl Sheet {
+    fn items(&self, settings: &Settings) -> Vec<menu::Item> {
+        match self {
+            Sheet::Settings => menu::panel(settings),
+            Sheet::Sources { rows, scroll, .. } => menu::sources(rows, *scroll),
+        }
+    }
+}
+
 fn topmost(from: Vec3, all: impl Iterator<Item = (Target, Hit)>) -> Option<(Target, Hit)> {
     let key = |(t, h): &(Target, Hit)| (-(t.layer() as f32), from.distance_squared(h.point));
     all.min_by(|a, b| key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal))
@@ -105,13 +139,16 @@ pub struct Engine {
     kit: Rc<Kit>,
     /// One for each of `settings.screens`, in the same order.
     screens: Vec<Screen>,
+    /// How many screens there have ever been.
+    made: usize,
     focus: usize,
     lasers: [Laser; 2],
     cursors: Cursors,
     typing: Typing,
     typing_tab: Tab,
-    /// The settings panel, while it's open.
+    /// The settings or the list of sources, while one's open.
     panel: Option<(Panel, Tab)>,
+    sheet: Sheet,
     wrist: Panel,
     wrist_alpha: f32,
     wrist_shows: bool,
@@ -128,6 +165,11 @@ pub struct Engine {
     pressed: [[bool; 3]; 2],
     /// Mouse buttons we're holding down.
     mouse: [bool; 3],
+    /// Where the mouse was last put.
+    mouse_at: (i32, i32),
+    /// Where the focused screen's desktop area was when a button went down. A window that's being dragged by its title
+    /// bar would otherwise run away, as moving it moves the mouse too.
+    pressed_in: Option<RECT>,
     visible: bool,
     /// What a rehearsal would have done with the mouse.
     sent: Vec<Effect>,
@@ -139,19 +181,43 @@ fn buzz(input: &Option<Input>, hand: usize, strength: f32) {
     }
 }
 
+/// Finds the windows that saved screens were for, and forgets screens whose window isn't open.
+fn reopen(screens: &mut Vec<SavedScreen>) -> Vec<Option<HWND>> {
+    let open = if screens.iter().any(|s| s.window.is_some()) { window::list() } else { Vec::new() };
+    let first = screens[0].clone();
+    let (mut taken, mut found) = (Vec::new(), Vec::new());
+    screens.retain(|s| {
+        let window = s.window.as_ref().and_then(|name| window::find(name, &open, &taken));
+        let keep = s.window.is_none() || window.is_some();
+        if keep {
+            taken.extend(window);
+            found.push(window);
+        }
+        keep
+    });
+    if screens.is_empty() {
+        screens.push(SavedScreen { window: None, ..first });
+        found.push(None);
+    }
+    found
+}
+
 impl Engine {
     /// `settings` needs at least one screen.
-    pub fn new(vr: Vr, settings: Settings, stats: Arc<Mutex<Stats>>) -> Result<Engine> {
+    pub fn new(vr: Vr, mut settings: Settings, stats: Arc<Mutex<Stats>>) -> Result<Engine> {
         let text = |e: windows::core::Error| e.to_string();
         let device = capture::create_device(vr.adapter_index()).map_err(text)?;
         let kit = Kit::new(&device).map_err(text)?;
-        let screens = settings.screens.iter().map(|s| Screen::new(&vr, &kit, s, settings.glide)).collect::<Result<Vec<_>>>()?;
+        let windows = reopen(&mut settings.screens);
+        let all = settings.screens.iter().zip(windows).enumerate();
+        let screens = all.map(|(id, (s, w))| Screen::new(&vr, &kit, s, w, id, settings.glide)).collect::<Result<Vec<_>>>()?;
         let mut wrist = Panel::new(&vr, &kit, "panorama.wrist", menu::WRIST, 2)?;
         wrist.mover.widths = WRIST_WIDTHS;
         let mut engine = Engine {
             vr,
             input: if vr.ghost { None } else { Some(Input::new(vr)?) },
             body: Body::default(),
+            made: screens.len(),
             screens,
             focus: 0,
             lasers: [Laser::new(&vr, &device, "left", settings.laser)?, Laser::new(&vr, &device, "right", settings.laser)?],
@@ -159,6 +225,7 @@ impl Engine {
             typing: Typing::new(&vr, &kit, "panorama.keyboard", settings.glide)?,
             typing_tab: Tab::new(&vr, &kit, "panorama.keyboard.close")?,
             panel: None,
+            sheet: Sheet::Settings,
             wrist,
             wrist_alpha: 0.0,
             wrist_shows: false,
@@ -173,6 +240,8 @@ impl Engine {
             pointing: [false; 2],
             pressed: [[true; 3]; 2],
             mouse: [false; 3],
+            mouse_at: (0, 0),
+            pressed_in: None,
             visible: false,
             sent: Vec::new(),
         };
@@ -322,11 +391,25 @@ impl Engine {
         }
         if let Some((panel, tab)) = &mut self.panel {
             let input = &self.input;
-            let (pressed, _) = panel.frame(dt, &only(Target::Panel), upright, |h, s| buzz(input, h, s * feel.buzz))?;
+            let pointing = only(Target::Panel);
+            if let Sheet::Sources { rows, icons, monitors, .. } = &mut self.sheet {
+                while let Ok((n, image)) = icons.try_recv() {
+                    match self.kit.keep_picture(n, &image) {
+                        Ok(()) => rows[*monitors + n].0 = Icon::Picture(n),
+                        Err(e) => crate::log::note(format!("Couldn't draw an icon: {e}")),
+                    }
+                }
+            }
+            // While something's held, the sticks push and pull it instead.
+            if let (Sheet::Sources { rows, scroll, .. }, false) = (&mut self.sheet, holding.contains(&true)) {
+                let speed: f32 = pointing.iter().filter(|h| h.hit.is_some()).map(|h| scroll_speed(h.stick)).sum();
+                *scroll = (*scroll - speed * menu::NOTCH * dt).clamp(0.0, menu::most_scroll(rows.len()));
+            }
+            let (pressed, _) = panel.frame(dt, &pointing, upright, |h, s| buzz(input, h, s * feel.buzz))?;
             events.extend(pressed.into_iter().map(|e| (e, 0)));
-            panel.set(menu::panel(&self.settings))?;
+            panel.set(self.sheet.items(&self.settings))?;
             let near = at(Target::Panel).contains(&true);
-            closed = tab.frame(dt, &hands, at(Target::PanelTab), near, typing::closer_place(&panel.placement, panel.aspect(), menu::PANEL.0))?;
+            closed = tab.frame(dt, &hands, at(Target::PanelTab), near, typing::closer_place(&panel.placement, panel.aspect(), panel.menu.size.0 as u32))?;
         }
         if closed {
             self.close_panel()?;
@@ -417,9 +500,10 @@ impl Engine {
         for i in 0..self.screens.len() {
             let only = |t: Target| [0, 1].map(|h| Hand { hit: on[h].filter(|o| o.0 == t).and_then(|o| o.1), ..hands[h] });
             let s = &mut self.screens[i];
-            if s.monitor.is_none() {
+            if s.showing.is_none() {
                 continue;
             }
+            s.follow_window()?;
             let before = s.placement;
             let effects = s.interaction.step(dt, &only(Target::Screen(i)), upright, &mut s.placement);
             if before.width != s.placement.width {
@@ -487,7 +571,7 @@ impl Engine {
             let (time, date) = clock::now();
             self.clock = (time, date, clock::in_vr(self.in_vr_since.elapsed()), now);
         }
-        self.wrist.set(menu::wrist(&self.clock.0, &self.clock.1, &self.clock.2, self.visible, &self.settings, self.panel.is_some(), self.free_monitor().is_some()))?;
+        self.wrist.set(menu::wrist(&self.clock.0, &self.clock.1, &self.clock.2, self.visible, &self.settings, self.settings_open()))?;
         self.wrist.show()?;
         Ok(Some(pose))
     }
@@ -510,7 +594,7 @@ impl Engine {
     /// `wearer` is where the controller with the wrist menu is, if this hand can use the menu.
     fn hit(&self, t: Target, hand: usize, pose: &Pose, wearer: Option<&Pose>) -> Option<Hit> {
         match t {
-            Target::Screen(i) => self.screens[i].monitor.and_then(|_| self.screens[i].overlay.hit(pose.pos, pose.forward())),
+            Target::Screen(i) => self.screens[i].showing.and_then(|_| self.screens[i].overlay.hit(pose.pos, pose.forward())),
             Target::Bar(i) => self.screens[i].bar.hit(hand, pose),
             Target::Keyboard => self.typing.open.then(|| self.typing.overlay.hit(pose.pos, pose.forward())).flatten(),
             Target::KeyboardTab => self.typing_tab.hit(pose),
@@ -560,20 +644,24 @@ impl Engine {
                     }
                 }
                 Effect::Move(uv) if focused => {
-                    if let Some(m) = self.screens[screen].monitor {
-                        let (x, y) = mouse::pixel(&m.rect, uv.x, uv.y);
-                        mouse::move_to(x, y);
+                    if let Some(s) = self.screens[screen].showing {
+                        self.mouse_at = mouse::pixel(&self.pressed_in.unwrap_or(s.rect), uv.x, uv.y);
+                        mouse::move_to(self.mouse_at.0, self.mouse_at.1);
                     }
                 }
-                Effect::Button(b, true) if focused => {
+                Effect::Button(b, true) if focused && self.reaches(screen) => {
+                    self.pressed_in = self.pressed_in.or(self.screens[screen].showing.map(|s| s.rect));
                     self.mouse[b] = true;
                     mouse::button(b, true);
                 }
                 Effect::Button(b, false) if self.mouse[b] && focused => {
                     self.mouse[b] = false;
                     mouse::button(b, false);
+                    if !self.mouse.contains(&true) {
+                        self.pressed_in = None;
+                    }
                 }
-                Effect::Wheel(n) if focused => mouse::wheel(n),
+                Effect::Wheel(n) if focused && self.reaches(screen) => mouse::wheel(n),
                 Effect::Haptic(hand, strength) => buzz(&self.input, hand, strength * self.settings.buzz * 2.0),
                 Effect::Placed => {
                     self.settings.screens[screen].place = self.anchor.to_local(&self.screens[screen].placement.pose);
@@ -582,6 +670,13 @@ impl Engine {
                 _ => {}
             }
         }
+    }
+
+    /// Whether clicking and scrolling would go to what this screen shows. Brings its window forward if that's what it takes.
+    fn reaches(&self, screen: usize) -> bool {
+        let (x, y) = self.mouse_at;
+        // The rest of a drag goes to whatever it started on.
+        self.mouse.contains(&true) || self.screens[screen].window.is_none_or(|w| window::uncover(w, x, y))
     }
 
     fn stop_interacting(&mut self) -> Result<()> {
@@ -647,8 +742,13 @@ impl Engine {
                 self.recenter_now()
             }
             Action::AddScreen => self.add_screen(),
-            Action::Settings if self.panel.is_some() => self.close_panel(),
-            Action::Settings => self.open_panel(),
+            Action::Sources => match self.sheet {
+                Sheet::Sources { screen, .. } if self.panel.is_some() && screen == i => self.close_panel(),
+                _ => self.open_sources(i),
+            },
+            Action::Choose(n) => self.choose(n),
+            Action::Settings if self.settings_open() => self.close_panel(),
+            Action::Settings => self.open_panel(Sheet::Settings),
             Action::Wrap => {
                 let Some(head) = self.head() else { return Ok(()) };
                 let p = &self.screens[i].placement;
@@ -802,20 +902,70 @@ impl Engine {
         self.typing.place(pose)
     }
 
-    // Settings panel
+    // Settings panel and list of sources
 
-    fn open_panel(&mut self) -> Result<()> {
+    fn settings_open(&self) -> bool {
+        self.panel.is_some() && matches!(self.sheet, Sheet::Settings)
+    }
+
+    fn open_sources(&mut self, screen: usize) -> Result<()> {
+        let s = &self.screens[screen];
+        let (monitors, windows) = (monitor::count(), window::list());
+        let icons = window::icons(windows.iter().map(|w| w.handle).collect());
+        let mut all: Vec<Source> = (1..=monitors).map(Source::Monitor).collect();
+        all.extend(windows.into_iter().map(Source::Window));
+        let rows = all.iter().map(|source| match source {
+            Source::Monitor(n) => (menu::MONITOR, format!("Monitor {n}"), s.window.is_none() && s.number == *n),
+            Source::Window(w) => (menu::WINDOW, w.name.title.clone(), s.window == Some(w.handle)),
+        });
+        let rows = rows.collect();
+        self.kit.forget_pictures();
+        self.open_panel(Sheet::Sources { screen, all, rows, scroll: 0.0, icons, monitors })
+    }
+
+    /// Shows something else on the screen that the open list is for.
+    fn choose(&mut self, n: usize) -> Result<()> {
+        let Sheet::Sources { screen: i, all, .. } = &self.sheet else { return Ok(()) };
+        let (i, Some(source)) = (*i, all.get(n).cloned()) else { return Ok(()) };
+        if matches!(&source, Source::Window(w) if !window::exists(w.handle)) {
+            // Closed since it was listed.
+            return self.open_sources(i);
+        }
+        self.let_go()?;
+        self.close_panel()?;
+        let (s, saved) = (&mut self.screens[i], &mut self.settings.screens[i]);
+        let before = s.aspect();
+        (s.window, saved.window) = match source {
+            Source::Monitor(n) => {
+                (s.number, saved.monitor) = (n, n);
+                (None, None)
+            }
+            Source::Window(w) => (Some(w.handle), Some(w.name)),
+        };
+        self.follow_monitors()?;
+        // Not there yet if it's a window that was minimised.
+        if self.screens[i].showing.is_some() {
+            let width = screen::refit(self.screens[i].placement.width, before, self.screens[i].aspect());
+            self.set_on(Knob::Width, width, i)?;
+        }
+        self.save();
+        Ok(())
+    }
+
+    fn open_panel(&mut self, sheet: Sheet) -> Result<()> {
+        self.close_panel()?;
         if !self.visible {
             self.show()?;
         }
-        let mut panel = Panel::new(&self.vr, &self.kit, "panorama.settings", menu::PANEL, 1)?;
+        let mut panel = Panel::new(&self.vr, &self.kit, "panorama.settings", if matches!(sheet, Sheet::Settings) { menu::PANEL } else { menu::SOURCES }, 1)?;
         panel.mover.widths = PANEL_WIDTHS;
         panel.mover.glide_seconds = self.settings.glide;
         panel.placement.width = 0.55;
         panel.placement.pose = self.panel_place();
         panel.place()?;
-        panel.set(menu::panel(&self.settings))?;
+        panel.set(sheet.items(&self.settings))?;
         panel.show()?;
+        self.sheet = sheet;
         self.panel = Some((panel, Tab::new(&self.vr, &self.kit, "panorama.settings.close")?));
         Ok(())
     }
@@ -889,7 +1039,10 @@ impl Engine {
         self.close_keyboard()?;
         self.close_panel()?;
         self.visible = false;
-        for (s, saved) in self.screens.iter_mut().zip(&self.settings.screens) {
+        for (s, saved) in self.screens.iter_mut().zip(&mut self.settings.screens) {
+            if let Some(name) = s.window.and_then(window::name) {
+                saved.window = Some(name);
+            }
             if !saved.pinned {
                 s.stop()?;
                 s.placed = false;
@@ -901,24 +1054,27 @@ impl Engine {
 
     /// The first monitor that isn't on a screen yet.
     fn free_monitor(&self) -> Option<usize> {
-        (1..=monitor::count()).find(|n| self.settings.screens.iter().all(|s| s.monitor != *n))
+        (1..=monitor::count()).find(|n| !self.settings.screens.iter().any(|s| s.shows(*n)))
     }
 
     fn add_screen(&mut self) -> Result<()> {
         if !self.visible {
             self.show()?;
         }
-        let Some(number) = self.free_monitor() else { return Ok(()) };
-        let first = self.settings.screens[0];
-        let saved = SavedScreen { monitor: number, pinned: false, place: screen::beside(&first, self.screens.len()), ..first };
-        self.screens.push(Screen::new(&self.vr, &self.kit, &saved, self.settings.glide)?);
+        let free = self.free_monitor();
+        let place = screen::empty_place(&self.settings.screens);
+        let saved = SavedScreen { monitor: free.unwrap_or(1), window: None, pinned: false, place, ..self.settings.screens[0].clone() };
+        self.screens.push(Screen::new(&self.vr, &self.kit, &saved, None, self.made, self.settings.glide)?);
+        self.made += 1;
         self.settings.screens.push(saved);
         let new = self.screens.last_mut().unwrap();
-        new.placement.pose = self.anchor.then(&saved.place);
+        new.placement.pose = self.anchor.then(&place);
         new.placed = true;
         new.overlay.set_transform(&new.placement.pose.into())?;
         self.save();
-        self.follow_monitors()
+        self.follow_monitors()?;
+        // It's only another copy of the main monitor until they pick something.
+        if free.is_none() { self.open_sources(self.screens.len() - 1) } else { Ok(()) }
     }
 
     /// Closing the only screen just hides it, so it keeps its place and there's always one to come back to.
@@ -928,6 +1084,10 @@ impl Engine {
             return self.hide();
         }
         self.stop_interacting()?;
+        // The list is for a screen by number, which may now be another.
+        if matches!(self.sheet, Sheet::Sources { .. }) {
+            self.close_panel()?;
+        }
         self.screens.remove(i).destroy();
         self.settings.screens.remove(i);
         self.focus = 0;
@@ -935,24 +1095,44 @@ impl Engine {
         self.follow_monitors()
     }
 
-    /// Starts and stops captures to match which monitors there are. Windows swaps monitors around when a headset
+    /// Starts and stops captures to match which monitors and windows there are. Windows swaps monitors around when a headset
     /// connects, which ends the old capture.
     fn follow_monitors(&mut self) -> Result<()> {
         // Briefly there may be no monitor at all. Try again next time.
-        let Some(main) = monitor::find(1) else { return Ok(()) };
-        self.stats.lock().unwrap().source = self.screens[0].number;
-        let mut wanted: Vec<Option<Monitor>> = self.screens.iter().map(|s| monitor::find(s.number)).collect();
-        if wanted.iter().all(Option::is_none) {
+        let Some(main) = Showing::monitor(1) else { return Ok(()) };
+        // A screen goes when its window does. If it's the only one, it goes back to a monitor.
+        if let Some(i) = self.screens.iter().position(|s| s.window.is_some_and(|w| !window::exists(w))) {
+            if self.screens.len() > 1 {
+                return self.close_screen(i);
+            }
+            (self.screens[i].window, self.settings.screens[i].window) = (None, None);
+        }
+        self.stats.lock().unwrap().source = self.screens[0].id;
+        let mut wanted: Vec<Option<Showing>> = self.screens.iter().map(Screen::wanted).collect();
+        if wanted.iter().all(Option::is_none) && self.screens[0].window.is_none() {
             wanted[0] = Some(main);
         }
         let mut result = Ok(());
-        for ((s, saved), want) in self.screens.iter_mut().zip(&self.settings.screens).zip(wanted) {
-            let want = want.filter(|_| self.visible || (saved.pinned && s.placed));
-            if want == s.monitor {
+        for ((s, saved), want) in self.screens.iter_mut().zip(&mut self.settings.screens).zip(wanted) {
+            let up = self.visible || (saved.pinned && s.placed);
+            if let Some(w) = s.window.filter(|w| up && want.is_none() && window::minimised(*w)) {
+                // There's no picture of it until it's open, which it will be by the next check.
+                window::restore(w);
+            }
+            let want = want.filter(|_| up);
+            let same = s.window.is_some() && want.map(|w| w.subject) == s.showing.map(|s| s.subject);
+            if (same && !s.take_resized()) || (s.window.is_none() && want == s.showing) {
                 continue;
             }
             match want {
-                Some(m) => result = result.and(s.start(&self.device, m, &self.stats)),
+                Some(w) => match s.start(&self.device, w, &self.stats) {
+                    // Some windows don't allow it. The next check puts the monitor back.
+                    Err(e) if s.window.is_some() => {
+                        crate::log::note(e);
+                        (s.window, saved.window) = (None, None);
+                    }
+                    started => result = result.and(started),
+                },
                 None => s.stop()?,
             }
         }
@@ -964,6 +1144,14 @@ impl Engine {
 mod tests {
     use super::*;
     use crate::interact::Placement;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    /// A window to capture, off the edge of the desktop where nobody sees it.
+    fn window() -> HWND {
+        let style = WS_POPUP | WS_VISIBLE;
+        unsafe { CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), w!("Panorama test"), style, -20000, -20000, 800, 400, None, None, None, None) }.unwrap()
+    }
 
     fn towards(pos: Vec3, at: Vec3) -> Pose {
         Pose { pos, rot: Quat::from_rotation_arc(Vec3::NEG_Z, (at - pos).normalize()) }
@@ -1049,7 +1237,7 @@ mod tests {
         e.show().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         e.run_for(3);
-        assert!(e.screens[0].monitor.is_some() && e.screens[0].placed);
+        assert!(e.screens[0].showing.is_some() && e.screens[0].placed);
         assert!(!e.wrist.shown && !e.screens[0].bar.shown, "nothing extra appears by itself");
         assert!(!e.in_use(), "only watching");
 
@@ -1209,7 +1397,7 @@ mod tests {
         e.sent.clear();
         e.aim(&Placement { pose: there, width: 1.8 }, aspect, 0.5, 0.5);
         e.click();
-        assert!(!e.visible && e.screens[0].monitor.is_some() && e.sent.is_empty(), "stays up but isn't clickable");
+        assert!(!e.visible && e.screens[0].showing.is_some() && e.sent.is_empty(), "stays up but isn't clickable");
         e.body.head = Some(Pose { pos: eyes, rot: Quat::from_rotation_y(1.0) });
         e.toggle().unwrap();
         assert_eq!(e.screens[0].placement.pose, there);
@@ -1242,17 +1430,73 @@ mod tests {
         let monitors = monitor::count();
         println!("{monitors} monitor(s)");
         e.run_for(2);
-        e.press_wrist("Add screen");
-        assert_eq!(e.screens.len(), monitors.min(2));
-        if e.screens.len() == 2 {
-            e.close_screen(1).unwrap();
-            assert_eq!((e.screens.len(), e.settings.screens.len()), (1, 1));
+        for n in 1..=monitors {
+            e.press_wrist("Add screen");
+            assert_eq!((e.screens.len(), e.settings.screens.len()), (n + 1, n + 1));
+            assert!(e.screens[n].showing.is_some() && e.screens[n].placed);
+            assert_eq!(e.panel.is_some(), n == monitors, "asks what to show once there's no monitor left");
         }
         e.raise_wrist(false);
+        let Sheet::Sources { screen, rows, .. } = &e.sheet else { panic!("not the list") };
+        assert_eq!((*screen, rows[0].2), (monitors, true));
+
+        // A window, picked from the list. It's never touched, only captured
+        let mine = tests::window();
+        if let Sheet::Sources { all, rows, .. } = &mut e.sheet {
+            all.insert(0, Source::Window(Window { handle: mine, name: window::name(mine).unwrap() }));
+            rows.insert(0, (menu::WINDOW, "Mine".into(), false));
+            // Enough that it always scrolls
+            rows.extend((0..20).map(|i| (menu::WINDOW, format!("Extra {i}"), false)));
+        }
+        e.run_for(2);
+        let scrolled = |e: &Engine| if let Sheet::Sources { scroll, .. } = &e.sheet { *scroll } else { panic!() };
+        let p = e.panel.as_ref().unwrap().0.placement;
+        let shape = menu::SOURCES.0 as f32 / menu::SOURCES.1 as f32;
+        e.sent.clear();
+        e.aim(&p, shape, 0.5, 0.5);
+        e.body.hands[1].stick.y = -1.0;
+        e.run_for(30);
+        let down = scrolled(&e);
+        assert!(down > 200.0 && e.panel.as_ref().unwrap().0.placement.pose == p.pose, "{down}");
+        // Not from pointing elsewhere, and the desktop doesn't scroll as well
+        let aimed = e.body.hands[1].pose.replace(Pose { pos: eyes, rot: Quat::from_rotation_y(3.0) });
+        e.run_for(10);
+        assert_eq!(scrolled(&e), down);
+        assert!(!e.sent.iter().any(|x| matches!(x, Effect::Wheel(_))));
+        e.body.hands[1].pose = aimed;
+        e.body.hands[1].stick.y = 1.0;
+        e.run_for(60);
+        assert_eq!(scrolled(&e), 0.0, "stops at the top");
+        e.body.hands[1].stick.y = 0.0;
+        let (p, items) = { let p = &e.panel.as_ref().unwrap().0; (p.placement, p.menu.items.clone()) };
+        e.aim_item(&p, menu::SOURCES, &items, "Mine", 0.5);
+        e.click();
+        let new = &e.screens[monitors];
+        assert!(e.panel.is_none() && new.window == Some(mine) && new.showing.unwrap().subject == capture::Subject::Window(mine));
+        assert!(e.settings.screens[monitors].window.is_some() && (new.aspect() - 2.0).abs() < 0.1, "{}", new.aspect());
+        assert_eq!(e.screens[0].window, None);
+        assert!((e.settings.screens[monitors].width - e.screens[monitors].placement.width).abs() < 1e-6);
+        // Resizing changes its shape, and gets a new picture
+        unsafe { SetWindowPos(mine, None, 0, 0, 400, 400, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE).unwrap() };
+        e.run_for(2);
+        assert!((e.screens[monitors].aspect() - 1.0).abs() < 0.1);
+        e.follow_monitors().unwrap();
+        assert!(!e.screens[monitors].take_resized() && e.screens[monitors].showing.is_some());
+        // It hides and comes back with the rest, and goes when the window does
+        e.toggle().unwrap();
+        assert!(e.screens[monitors].showing.is_none());
+        e.toggle().unwrap();
+        assert!(e.screens[monitors].showing.is_some());
+        unsafe { DestroyWindow(mine).unwrap() };
+        e.follow_monitors().unwrap();
+        assert_eq!((e.screens.len(), e.settings.screens.len()), (monitors, monitors));
+        while e.screens.len() > 1 {
+            e.close_screen(1).unwrap();
+        }
         e.body.head = Some(Pose { pos: e.anchor.pos, rot: e.anchor.rot });
         e.aim_bar("Close", 0.5);
         e.click();
-        assert!(!e.visible && e.screens.len() == 1 && e.screens[0].monitor.is_none());
+        assert!(!e.visible && e.screens.len() == 1 && e.screens[0].showing.is_none());
         drop(e);
         vr.shutdown();
     }

@@ -1,23 +1,48 @@
-//! One monitor in VR, with the bar of controls that belongs to it.
-use crate::capture::Capture;
+//! One monitor or window in VR, with the bar of controls that belongs to it.
+use crate::capture::{Capture, Subject};
 use crate::floating::Panel;
-use crate::interact::{Interaction, Placement, Pose};
+use crate::interact::{Interaction, Placement, Pose, WIDTH_RANGE};
 use crate::menu::BAR;
-use crate::monitor::Monitor;
+use crate::monitor;
 use crate::paint::Kit;
 use crate::settings::SavedScreen;
 use crate::stats::{self, Stats};
 use crate::vr::{Overlay, Result, Vr};
+use crate::window;
 use glam::{Quat, Vec3};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
+
+/// What's being captured, and where it is on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Showing {
+    pub subject: Subject,
+    pub rect: RECT,
+}
+
+impl Showing {
+    pub fn monitor(number: usize) -> Option<Showing> {
+        monitor::find(number).map(|m| Showing { subject: Subject::Monitor(m.handle), rect: m.rect })
+    }
+
+    fn size(&self) -> (i32, i32) {
+        (self.rect.right - self.rect.left, self.rect.bottom - self.rect.top)
+    }
+}
 
 pub struct Screen {
     pub overlay: Overlay,
+    /// Different for every screen there's been.
+    pub id: usize,
     /// Which monitor it's for. What it's showing can differ while Windows has that one unplugged.
     pub number: usize,
-    pub monitor: Option<Monitor>,
+    /// The window it's for instead of a monitor.
+    pub window: Option<HWND>,
+    pub showing: Option<Showing>,
+    /// Whether its window has changed size since the last check.
+    resized: bool,
     capture: Option<Capture>,
     pub placement: Placement,
     /// Whether it's been put somewhere since it was last hidden.
@@ -31,19 +56,22 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn new(vr: &Vr, kit: &Rc<Kit>, saved: &SavedScreen, glide: f32) -> Result<Screen> {
-        let overlay = vr.create_overlay(&format!("panorama.monitor.{}", saved.monitor), "Panorama", 0, true)?;
+    pub fn new(vr: &Vr, kit: &Rc<Kit>, saved: &SavedScreen, window: Option<HWND>, id: usize, glide: f32) -> Result<Screen> {
+        let overlay = vr.create_overlay(&format!("panorama.screen.{id}"), "Panorama", 0, true)?;
         overlay.set_width(saved.width)?;
         overlay.set_arc(saved.arc)?;
         Ok(Screen {
             overlay,
+            id,
             number: saved.monitor,
-            monitor: None,
+            window,
+            showing: None,
+            resized: false,
             capture: None,
             placement: Placement { pose: Pose { pos: Vec3::new(0.0, 1.5, 0.0), rot: Quat::IDENTITY }.then(&saved.place), width: saved.width },
             placed: false,
             interaction: Interaction::new(glide),
-            bar: Panel::new(vr, kit, &format!("panorama.bar.{}", saved.monitor), BAR, 1)?,
+            bar: Panel::new(vr, kit, &format!("panorama.bar.{id}"), BAR, 1)?,
             bar_linger: 0.0,
             bar_above: false,
             pointer_out: false,
@@ -51,26 +79,55 @@ impl Screen {
     }
 
     pub fn aspect(&self) -> f32 {
-        self.monitor.map_or(16.0 / 9.0, |m| (m.rect.right - m.rect.left) as f32 / (m.rect.bottom - m.rect.top).max(1) as f32)
+        self.showing.map_or(16.0 / 9.0, |s| s.size().0 as f32 / s.size().1.max(1) as f32)
     }
 
-    pub fn start(&mut self, device: &ID3D11Device, monitor: Monitor, stats: &Arc<Mutex<Stats>>) -> Result<()> {
+    /// What it should be showing, if that's there to be shown.
+    pub fn wanted(&self) -> Option<Showing> {
+        let Some(w) = self.window else { return Showing::monitor(self.number) };
+        // Once it's minimised, its last picture stays up.
+        window::rect(w).map(|rect| Showing { subject: Subject::Window(w), rect }).or(self.showing.filter(|s| s.subject == Subject::Window(w)))
+    }
+
+    /// Windows get moved and resized, which doesn't interrupt capturing them.
+    pub fn follow_window(&mut self) -> Result<()> {
+        let Some(old) = self.showing.filter(|s| matches!(s.subject, Subject::Window(_))) else { return Ok(()) };
+        let Some(new) = self.wanted().filter(|n| *n != old && n.subject == old.subject) else { return Ok(()) };
+        self.showing = Some(new);
+        if new.size() == old.size() {
+            return Ok(());
+        }
+        self.resized = true;
+        self.shape(&new)
+    }
+
+    /// Windows only sends a picture of the new size once the window next redraws, which could be never. Starting again
+    /// gets one straight away.
+    pub fn take_resized(&mut self) -> bool {
+        std::mem::take(&mut self.resized)
+    }
+
+    fn shape(&self, s: &Showing) -> Result<()> {
+        self.overlay.set_shape(s.size().0 as f32, s.size().1 as f32)
+    }
+
+    pub fn start(&mut self, device: &ID3D11Device, showing: Showing, stats: &Arc<Mutex<Stats>>) -> Result<()> {
         self.capture = None;
-        self.monitor = None;
-        let r = monitor.rect;
-        self.overlay.set_shape((r.right - r.left) as f32, (r.bottom - r.top) as f32)?;
-        let (overlay, stats, number) = (self.overlay, stats.clone(), self.number);
-        let started = Capture::monitor(device, monitor.handle, move |texture, due| match overlay.submit(texture) {
+        self.showing = None;
+        self.resized = false;
+        self.shape(&showing)?;
+        let (overlay, stats, id) = (self.overlay, stats.clone(), self.id);
+        let started = Capture::new(device, showing.subject, move |texture, due| match overlay.submit(texture) {
             Ok(()) => {
                 let mut stats = stats.lock().unwrap();
-                if stats.source == number {
+                if stats.source == id {
                     stats.add(due, stats::now());
                 }
             }
             Err(e) => crate::log::note(e),
         });
-        self.capture = Some(started.map_err(|e| format!("Windows couldn't capture monitor {number}: {e}"))?);
-        self.monitor = Some(monitor);
+        self.capture = Some(started.map_err(|e| format!("Windows couldn't capture {:?}: {e}", showing.subject))?);
+        self.showing = Some(showing);
         self.pointer_out = false;
         self.overlay.show()
     }
@@ -88,7 +145,7 @@ impl Screen {
     /// Also stops capture, so a hidden screen costs next to nothing.
     pub fn stop(&mut self) -> Result<()> {
         self.capture = None;
-        self.monitor = None;
+        self.showing = None;
         self.bar.hide()?;
         self.overlay.hide()
     }
@@ -102,7 +159,7 @@ impl Screen {
 
 /// Hanging from the bottom of the screen, or standing on top of it.
 pub fn bar_place(screen: &Placement, aspect: f32, above: bool) -> Placement {
-    let width = (screen.width * 0.584).clamp(0.34, 1.565);
+    let width = (screen.width * 0.671).clamp(0.391, 1.8);
     let height = width * BAR.1 as f32 / BAR.0 as f32;
     // Overlaps by a hair, so no gap can show.
     let y = screen.width / aspect / 2.0 + height / 2.0 - width * 2.0 / BAR.0 as f32;
@@ -144,9 +201,39 @@ pub fn beside(first: &SavedScreen, n: usize) -> Pose {
     Pose { pos: around * first.place.pos, rot: around * first.place.rot }
 }
 
+/// The first place beside the first screen that nothing's in already.
+pub fn empty_place(all: &[SavedScreen]) -> Pose {
+    let free = |p: &Pose| all.iter().all(|s| s.place.pos.distance(p.pos) > (s.width + all[0].width) / 4.0);
+    (1..=8).map(|n| beside(&all[0], n)).find(free).unwrap_or_else(|| beside(&all[0], all.len()))
+}
+
+/// How wide to be with a new shape, to look as big as with the old one.
+pub fn refit(width: f32, old: f32, new: f32) -> f32 {
+    (width * (new / old).sqrt()).clamp(WIDTH_RANGE.0, WIDTH_RANGE.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_screens_fill_gaps() {
+        let mut all = vec![SavedScreen::new(1)];
+        for _ in 0..2 {
+            let place = empty_place(&all);
+            all.push(SavedScreen { place, ..SavedScreen::new(1) });
+        }
+        let right = all.remove(1).place;
+        assert!(right.pos.x > 0.0 && all[1].place.pos.x < 0.0);
+        assert_eq!(empty_place(&all), right);
+    }
+
+    #[test]
+    fn a_new_shape_covers_the_same_area() {
+        let width = refit(1.8, 16.0 / 9.0, 0.5);
+        assert!((width * width / 0.5 - 1.8 * 1.8 * 9.0 / 16.0).abs() < 1e-4);
+        assert!((refit(width, 0.5, 16.0 / 9.0) - 1.8).abs() < 1e-5);
+    }
 
     #[test]
     fn the_mouse_stays_with_one_screen() {

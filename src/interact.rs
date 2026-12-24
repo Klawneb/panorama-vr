@@ -302,19 +302,28 @@ impl Interaction {
     }
 
     fn scroll(&mut self, dt: f32, stick: Vec2, out: &mut Vec<Effect>) {
-        let y = stick.y;
-        if y.abs() < STICK_DEADZONE || y.abs() < stick.x.abs() {
+        let speed = scroll_speed(stick);
+        if speed == 0.0 {
             self.wheel = 0.0;
             return;
         }
-        let t = (y.abs() - STICK_DEADZONE) / (1.0 - STICK_DEADZONE);
-        self.wheel += y.signum() * t * t * NOTCHES_PER_SECOND * 120.0 * dt;
+        self.wheel += speed * 120.0 * dt;
         let steps = (self.wheel / WHEEL_STEP).trunc();
         if steps != 0.0 {
             self.wheel -= steps * WHEEL_STEP;
             out.push(Effect::Wheel((steps * WHEEL_STEP) as i32));
         }
     }
+}
+
+/// Wheel notches a second for how far a stick is pushed. Up is positive.
+pub fn scroll_speed(stick: Vec2) -> f32 {
+    let y = stick.y;
+    if y.abs() < STICK_DEADZONE || y.abs() < stick.x.abs() {
+        return 0.0;
+    }
+    let t = (y.abs() - STICK_DEADZONE) / (1.0 - STICK_DEADZONE);
+    y.signum() * t * t * NOTCHES_PER_SECOND
 }
 
 /// A weighted, never-overshooting spring: motion starts and stops gently instead of snapping to the hand.

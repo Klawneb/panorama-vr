@@ -7,7 +7,7 @@ Priorities, in order: smooth capture, simple curve control, low RAM and CPU use.
 ## Decisions
 
 - Native Rust, with no game engine or embedded browser.
-- Whole monitors first, several at once if wanted. Single windows later.
+- Whole monitors or single windows, several at once if wanted.
 - Every screen has its own curve that stays put when it moves. "Wrap around me" matches the curve to the viewer's distance.
 - Grip grabs at any time, with no edit mode. Trigger clicks, the stick pushes and pulls, grip plus trigger resizes.
 - Double-press X on the left controller shows or hides everything except pinned screens. Rebindable in SteamVR.
@@ -19,7 +19,10 @@ Priorities, in order: smooth capture, simple curve control, low RAM and CPU use.
 - The wrist menu has the time, the date, how long SteamVR has been running (which can be turned off) and a few buttons. It's fixed to a spot on the left controller (or the right, as a setting), which can be moved by gripping it with the other hand. It only shows while the wrist is twisted to turn that spot towards the viewer's head. Only rotation around the forearm counts, and not where they're looking, so it can be used from the corner of an eye or lying down. How much twist is a setting. It works while screens are hidden, which can be turned off.
 - Each screen has a small arrow tab on its bottom edge. Pressing it slides a bar of controls out from behind the screen like a drawer, with the arrow on its end, which spins round to show it goes back. It curves with the screen. Which way it was left is remembered. When the keyboard is in the way, it comes out of the top edge instead.
 - Pinned screens stay up when the rest are hidden, but can't be clicked until everything is shown again. Recenter moves them; opening doesn't.
-- Each monitor can be on one screen. Only the screen last pointed at or clicked moves the mouse.
+- Add screen on the wrist menu always adds one, beside the first. It shows a monitor that isn't on a screen yet, or if they all are, a copy of the main one and a list of monitors and windows to pick from. Source on a screen's bar opens the same list. Pointing at it and moving the stick scrolls it, as fast as the desktop scrolls. Windows are listed with their taskbar icons.
+- Clicking or scrolling on a window's screen brings that window in front of whatever covers it on the desktop. If something still covers that spot, the click isn't sent, so it can't land on the wrong app. There's only one mouse, so using a window's screen moves it on the desktop too.
+- A window's screen closes when the window does. Next time, it comes back if the window is open. Its menus are cut off where they go past the window's edge.
+- Only the screen last pointed at or clicked moves the mouse.
 - Blocking game input while pointing at a screen is a setting, off by default.
 - Not included: media controls, battery levels, notifications, saved layouts, browser, speech-to-text. Screen positions are remembered relative to the viewer's head and the way they've turned, and restored that way on every open. Looking up or down never moves them. Lying on one side turns the layout to match.
 
@@ -36,7 +39,7 @@ Priorities, in order: smooth capture, simple curve control, low RAM and CPU use.
 2. Grab, resize, laser mouse, show/hide (done)
 3. Keyboard (done)
 4. Wrist menu, settings in VR, several screens, and a bar on each screen for curve, pin and close (built, needs trying in the headset)
-5. Single windows
+5. Single windows (built, needs trying in the headset)
 
 ## Controls (Quest Touch)
 
@@ -66,6 +69,7 @@ Start SteamVR, then:
     cargo run --release -- --window             # just the settings window, no VR
     cargo run --release --example costs         # CPU cost of each SteamVR call (--input takes over bindings, so not while Panorama is open)
     cargo run --release --example preview -- FOLDER   # draw the keyboard and menus to files
+    cargo run --release --example windows       # check capturing and uncovering windows, out of sight
     cargo run --release -- --hidden             # the whole app with nothing visible, for measuring
     cargo test                                  # add -- --include-ignored for a scripted, invisible run in SteamVR (needs openvr_api.dll on the PATH)
     tools\compare.ps1                           # CPU, RAM and GPU cost of whichever overlay is running, kept in a table

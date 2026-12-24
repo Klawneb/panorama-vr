@@ -26,6 +26,10 @@ Controls
   Resize                       Hold grip and trigger, and move your hand forward or back
   Type                         Point at a key and pull the trigger lightly
 
+Add screen on the wrist menu gives you another screen. Pick a monitor or one app's window to show on it.
+Point at the list and move the stick to scroll it.
+To change it later, press Source in the screen's controls.
+
 The keyboard opens from the wrist menu. The small arrow on a screen's bottom edge opens its controls.
 If the wrist menu is hard to open, lower "Wrist twist" or press "Reset wrist menu" in the settings window.
 You can change the buttons in SteamVR's controller settings, under Panorama.

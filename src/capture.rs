@@ -1,4 +1,4 @@
-//! Monitor capture through Windows.Graphics.Capture. Frames never leave the GPU.
+//! Monitor and window capture through Windows.Graphics.Capture. Frames never leave the GPU.
 use std::sync::Mutex;
 use windows::core::{factory, Interface, Result};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
@@ -6,7 +6,7 @@ use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
@@ -107,6 +107,13 @@ impl Ring {
     }
 }
 
+/// What to capture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Subject {
+    Monitor(HMONITOR),
+    Window(HWND),
+}
+
 pub struct Capture {
     session: GraphicsCaptureSession,
     pool: Direct3D11CaptureFramePool,
@@ -114,15 +121,18 @@ pub struct Capture {
 
 impl Capture {
     /// Calls `sink(texture, composed_at)` on a Windows thread for each new frame, as soon as it exists.
-    pub fn monitor(
+    pub fn new(
         device: &ID3D11Device,
-        monitor: HMONITOR,
+        subject: Subject,
         sink: impl Fn(&ID3D11Texture2D, i64) + Send + Sync + 'static,
     ) -> Result<Capture> {
         unsafe {
             let winrt: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&device.cast::<IDXGIDevice>()?)?.cast()?;
-            let item: GraphicsCaptureItem =
-                factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(monitor)?;
+            let items = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
+            let item: GraphicsCaptureItem = match subject {
+                Subject::Monitor(m) => items.CreateForMonitor(m)?,
+                Subject::Window(w) => items.CreateForWindow(w)?,
+            };
             let size = item.Size()?;
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&winrt, FORMAT, POOL_FRAMES, size)?;
             let session = pool.CreateCaptureSession(&item)?;
@@ -132,6 +142,10 @@ impl Capture {
                 crate::log::note(format!("Capture may be limited to 60 fps on this Windows version: {e}"));
             }
             let _ = session.SetIsBorderRequired(false);
+            if matches!(subject, Subject::Window(_)) {
+                // Its menus and dropdowns, which are windows too. Also 24H2 and later.
+                let _ = session.SetIncludeSecondaryWindows(true);
+            }
 
             let ring = Mutex::new(Ring {
                 device: device.clone(),

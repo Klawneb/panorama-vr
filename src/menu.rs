@@ -11,6 +11,10 @@ pub enum Action {
     /// Bring everything in front of the viewer, forgetting where it was.
     Front,
     AddScreen,
+    /// Open or close the list of things a screen can show.
+    Sources,
+    /// Show one of them, by its place in the list.
+    Choose(usize),
     Settings,
     Wrap,
     Pin,
@@ -24,6 +28,8 @@ pub enum Icon {
     /// From Windows' icon font.
     Glyph(char),
     Wrap,
+    /// An app's own, by the number `Kit::keep_picture` was given.
+    Picture(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -34,7 +40,11 @@ pub enum Look {
     /// Over a group of settings.
     Heading,
     /// The icon goes above the text on tall ones, and beside it on others.
-    Button { icon: Icon, lit: bool, enabled: bool },
+    Button { icon: Icon, lit: bool },
+    /// One of a list, which scrolls inside `LIST`. Its text is cut short if it's too long.
+    Choice { icon: Icon, lit: bool },
+    /// Shows how far down the list is.
+    Thumb,
     /// A tab that slides the rest of the menu away, with an arrow turned this many degrees from pointing down.
     Arrow(f32),
     /// 0 to 1.
@@ -125,8 +135,8 @@ impl Menu {
             return None;
         }
         self.items.iter().position(|i| {
-            let live = i.action.is_some() && !matches!(i.look, Look::Button { enabled: false, .. });
-            live && inside(i.rect, p)
+            let there = !matches!(i.look, Look::Choice { .. }) || inside(LIST, p);
+            there && i.action.is_some() && inside(i.rect, p)
         })
     }
 
@@ -179,7 +189,7 @@ fn inside([x, y, w, h]: [f32; 4], p: Vec2) -> bool {
 }
 
 fn button(rect: [f32; 4], icon: Icon, text: &str, action: Action, lit: bool) -> Item {
-    Item { rect, text: text.into(), value: String::new(), look: Look::Button { icon, lit, enabled: true }, action: Some(action) }
+    Item { rect, text: text.into(), value: String::new(), look: Look::Button { icon, lit }, action: Some(action) }
 }
 
 fn words(rect: [f32; 4], text: &str, look: Look) -> Item {
@@ -194,15 +204,25 @@ fn slider(rect: [f32; 4], text: &str, knob: Knob, v: f32) -> Item {
 /// How far in from its ends a slider's line starts and stops.
 pub const SLIDER_INSET: f32 = 24.0;
 const KEYBOARD: Icon = Icon::Glyph('\u{E765}');
+pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
+pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
 pub const WRIST: (u32, u32) = (710, 216);
 pub const PANEL: (u32, u32) = (1000, 1294);
-pub const BAR: (u32, u32) = (1390, 178);
+/// As wide as the settings.
+pub const SOURCES: (u32, u32) = (1000, 880);
+/// The part of that which scrolls. Eight rows fit.
+pub const LIST: [f32; 4] = [14.0, 90.0, 972.0, 776.0];
+/// From one row of the list to the next.
+const ROW: f32 = 98.0;
+/// How far the list goes for one notch of a mouse wheel.
+pub const NOTCH: f32 = 70.0;
+pub const BAR: (u32, u32) = (1598, 178);
 const SLIDE_SECONDS: f32 = 0.2;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
 
-pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Settings, panel_open: bool, can_add: bool) -> Vec<Item> {
+pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Settings, panel_open: bool) -> Vec<Item> {
     // The date and the time in VR are stacked opposite the clock, or the date's there alone.
     let timer = settings.wrist_timer;
     let mut items = vec![words([28.0, 10.0, 340.0, 80.0], time, Look::Clock), words([376.0, 14.0, 306.0, if timer { 36.0 } else { 72.0 }], date, Look::Date)];
@@ -217,9 +237,6 @@ pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Sett
     for (i, ((icon, text), action, lit)) in buttons.into_iter().enumerate() {
         items.push(button([14.0 + i as f32 * 138.0, 96.0, 130.0, 106.0], icon, text, action, lit));
     }
-    if let Look::Button { enabled, .. } = &mut items[5].look {
-        *enabled = can_add;
-    }
     if timer {
         items.push(words([376.0, 50.0, 306.0, 36.0], in_vr, Look::Date));
     }
@@ -232,22 +249,23 @@ pub fn bar_back(out: f32, above: bool) -> [f32; 4] {
     const TALL: f32 = 110.0;
     // Far enough to take its outline with it.
     let shut = (1.0 - out) * (TALL + 4.0);
-    [20.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, 1350.0, TALL]
+    [20.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, 1558.0, TALL]
 }
 
 pub fn bar(arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool) -> Vec<Item> {
     let [left, top, _, tall] = bar_back(out, above);
     let row = |x, w| [left + x, top + 12.0, w, tall - 24.0];
     // On the side away from the screen, pointing the way it'll go.
-    let tab = [left + 600.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
+    let tab = [left + 704.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
     let arrow = Look::Arrow((out + above as u8 as f32) * 180.0);
     vec![
         Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) },
         slider(row(12.0, 336.0), "Curve", Knob::Arc, arc),
         button(row(356.0, 344.0), Icon::Wrap, "Wrap around me", Action::Wrap, false),
-        button(row(708.0, 164.0), Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
-        button(row(880.0, 250.0), KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
-        button(row(1138.0, 200.0), Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
+        button(row(708.0, 200.0), WINDOW, "Source", Action::Sources, false),
+        button(row(916.0, 164.0), Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
+        button(row(1088.0, 250.0), KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
+        button(row(1346.0, 200.0), Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
     ]
 }
 
@@ -291,9 +309,62 @@ pub fn panel(s: &Settings) -> Vec<Item> {
     items
 }
 
+/// The things a screen can show, each with whether it's showing it now, scrolled down by some pixels.
+pub fn sources(all: &[(Icon, String, bool)], scroll: f32) -> Vec<Item> {
+    let [left, top, wide, tall] = LIST;
+    let mut items = vec![words([14.0 + SLIDER_INSET, 14.0, 600.0, 76.0], "Show on this screen", Look::Title)];
+    let most = most_scroll(all.len());
+    // Room for the scroll bar, if there's more than fits.
+    let row = if most > 0.0 { wide - 22.0 } else { wide };
+    for (i, (icon, text, lit)) in all.iter().enumerate() {
+        let rect = [left, top + i as f32 * ROW - scroll, row, ROW - 8.0];
+        items.push(Item { action: Some(Action::Choose(i)), ..words(rect, text, Look::Choice { icon: *icon, lit: *lit }) });
+    }
+    if most > 0.0 {
+        let thumb = tall * tall / (tall + most);
+        items.push(words([left + wide - 10.0, top + (tall - thumb) * scroll / most, 10.0, thumb], "", Look::Thumb));
+    }
+    items
+}
+
+/// How far down a list of this many can be scrolled.
+pub fn most_scroll(rows: usize) -> f32 {
+    (rows as f32 * ROW - 8.0 - LIST[3]).max(0.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn choices(n: usize) -> Vec<(Icon, String, bool)> {
+        (0..n).map(|i| (WINDOW, format!("Window {i}"), i == 0)).collect()
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_its_end() {
+        let shown = |i: &Item| i.rect[1] >= LIST[1] - 0.1 && i.rect[1] + i.rect[3] <= LIST[1] + LIST[3] + 0.1;
+        assert_eq!(most_scroll(8), 0.0);
+        assert!(sources(&choices(8), 0.0).iter().skip(1).all(shown), "eight fit without scrolling");
+        let (top, end) = (sources(&choices(20), 0.0), sources(&choices(20), most_scroll(20)));
+        assert!(shown(&top[1]) && !shown(&top[20]) && !shown(&end[1]) && shown(&end[20]));
+        for thumb in [&top[21], &end[21]] {
+            assert!(thumb.look == Look::Thumb && shown(thumb));
+        }
+    }
+
+    #[test]
+    fn rows_scrolled_out_of_sight_cannot_be_pressed() {
+        // Half a row down, so the first is partly under the title.
+        let mut m = ready(SOURCES, sources(&choices(20), 45.0));
+        let mut press = |y: f32| {
+            m.step([None; 2], [false; 2]);
+            let events = m.step([Some(Vec2::new(0.5, y / SOURCES.1 as f32)), None], [true, false]);
+            events.into_iter().find_map(|e| if let Event::Click(a) = e { Some(a) } else { None })
+        };
+        assert_eq!(press(LIST[1] - 5.0), None);
+        assert_eq!(press(LIST[1] + 5.0), Some(Action::Choose(0)));
+        assert_eq!(press(LIST[1] + LIST[3] + 5.0), None);
+    }
 
     fn at(m: &Menu, i: usize, across: f32) -> Option<Vec2> {
         let [x, y, w, h] = m.items[i].rect;
@@ -309,7 +380,7 @@ mod tests {
     #[test]
     fn everything_fits_and_nothing_overlaps() {
         let s = Settings::default();
-        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false, true)), (BAR, bar(0.0, false, false, 1.0, false)), (BAR, bar(0.0, false, false, 1.0, true)), (PANEL, panel(&s))] {
+        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, bar(0.0, false, false, 1.0, false)), (BAR, bar(0.0, false, false, 1.0, true)), (PANEL, panel(&s))] {
             for (i, a) in items.iter().enumerate() {
                 let [x, y, w, h] = a.rect;
                 assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 as f32 && y + h <= size.1 as f32, "{}", a.text);
@@ -324,7 +395,7 @@ mod tests {
     #[test]
     fn a_button_clicks_once_per_press() {
         let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
-        let aim = [at(&m, 3, 0.5), None];
+        let aim = [at(&m, 4, 0.5), None];
         assert_eq!(m.step(aim, [true, false]), [Event::Hover(0), Event::Press(0), Event::Click(Action::Pin)]);
         assert!(m.step(aim, [true, false]).is_empty());
         m.step(aim, [false; 2]);
@@ -381,12 +452,6 @@ mod tests {
             set(&mut m);
             assert!(!m.dirty, "not redrawn once it's done");
         }
-    }
-
-    #[test]
-    fn disabled_buttons_ignore_you() {
-        let mut m = ready(WRIST, wrist("", "", "", true, &Settings::default(), false, false));
-        assert!(m.step([at(&m, 5, 0.5), None], [true, false]).is_empty());
     }
 
     #[test]

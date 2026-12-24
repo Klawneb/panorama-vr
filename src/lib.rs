@@ -19,4 +19,5 @@ pub mod sound;
 pub mod stats;
 pub mod typing;
 pub mod vr;
+pub mod window;
 pub mod wrist;

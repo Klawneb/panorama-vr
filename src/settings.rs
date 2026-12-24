@@ -3,6 +3,7 @@ use crate::interact::{Pose, GLIDE_DEFAULT, GLIDE_RANGE, WIDTH_RANGE};
 use crate::board::SIZE;
 use crate::menu;
 use crate::typing;
+use crate::window::Name;
 use glam::{Quat, Vec3};
 use std::path::PathBuf;
 
@@ -62,10 +63,12 @@ pub enum Switch {
     FullBar,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SavedScreen {
     /// 1 is the main monitor.
     pub monitor: usize,
+    /// Shown instead of the monitor.
+    pub window: Option<Name>,
     pub arc: f32,
     pub width: f32,
     pub pinned: bool,
@@ -75,7 +78,11 @@ pub struct SavedScreen {
 
 impl SavedScreen {
     pub fn new(monitor: usize) -> SavedScreen {
-        SavedScreen { monitor, arc: 0.0, width: 1.8, pinned: false, place: Pose { pos: Vec3::new(0.0, 0.0, -1.5), rot: Quat::IDENTITY } }
+        SavedScreen { monitor, window: None, arc: 0.0, width: 1.8, pinned: false, place: Pose { pos: Vec3::new(0.0, 0.0, -1.5), rot: Quat::IDENTITY } }
+    }
+
+    pub fn shows(&self, monitor: usize) -> bool {
+        self.window.is_none() && self.monitor == monitor
     }
 }
 
@@ -153,14 +160,12 @@ impl Settings {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Self::parse(&t)).unwrap_or_default()
     }
 
-    /// Makes sure there's a screen to show, for monitor `number` if one was asked for, and never two for the same one.
+    /// Makes sure there's a screen to show, for monitor `number` if one was asked for.
     pub fn with_monitor(mut self, number: Option<usize>) -> Settings {
-        let mut seen = Vec::new();
-        self.screens.retain(|s| !seen.contains(&s.monitor) && { seen.push(s.monitor); true });
         if self.screens.is_empty() {
             self.screens.push(SavedScreen::new(number.unwrap_or(1)));
-        } else if let Some(n) = number.filter(|n| !seen.contains(n)) {
-            self.screens[0].monitor = n;
+        } else if let Some(n) = number.filter(|n| !self.screens.iter().any(|s| s.shows(*n))) {
+            (self.screens[0].monitor, self.screens[0].window) = (n, None);
         }
         self
     }
@@ -211,6 +216,13 @@ impl Settings {
             (q.length() > 0.5).then(|| Pose { pos: Vec3::new(v[0], v[1], v[2]), rot: q.normalize() })
         };
         for (key, value) in text.lines().filter_map(|l| l.split_once('=')) {
+            if key.trim() == "screen_window" {
+                // Belongs to the screen above it.
+                if let (Some(screen), Some((exe, title))) = (s.screens.last_mut(), value.trim().split_once('|')) {
+                    screen.window = Some(Name { exe: exe.into(), title: title.into() });
+                }
+                continue;
+            }
             let n: Vec<f32> = value.split_whitespace().filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
             let within = |k: Knob, v: f32| v.clamp(k.range().0, k.range().1);
             match (key.trim(), &n[..]) {
@@ -218,6 +230,7 @@ impl Settings {
                     if let Some(place) = pose(rest) {
                         s.screens.push(SavedScreen {
                             monitor: monitor.max(1.0) as usize,
+                            window: None,
                             arc: within(Knob::Arc, *arc),
                             width: within(Knob::Width, *width),
                             pinned: *pinned != 0.0,
@@ -279,6 +292,9 @@ impl Settings {
         let mut t = String::new();
         for s in &self.screens {
             t += &format!("screen = {} {} {} {} {}\n", s.monitor, s.arc, s.width, s.pinned as u8, pose(&s.place));
+            if let Some(w) = &s.window {
+                t += &format!("screen_window = {}|{}\n", w.exe, w.title);
+            }
         }
         for (key, value) in [
             ("glide", self.glide),
@@ -321,8 +337,8 @@ mod tests {
         let place = |x: f32| Pose { pos: Vec3::new(x, 0.2, -1.1), rot: Quat::from_rotation_y(x) };
         let s = Settings {
             screens: vec![
-                SavedScreen { monitor: 1, arc: 68.75, width: 2.4, pinned: false, place: place(-0.3) },
-                SavedScreen { monitor: 2, arc: 0.0, width: 1.1, pinned: true, place: place(0.9) },
+                SavedScreen { monitor: 1, window: None, arc: 68.75, width: 2.4, pinned: false, place: place(-0.3) },
+                SavedScreen { monitor: 2, window: Some(Name { exe: "a.exe".into(), title: "x = 1 | y".into() }), arc: 0.0, width: 1.1, pinned: true, place: place(0.9) },
             ],
             glide: 0.4,
             level: 17.0,
@@ -379,16 +395,20 @@ mod tests {
     }
 
     #[test]
-    fn never_two_screens_for_one_monitor() {
+    fn a_monitor_that_is_asked_for_gets_a_screen() {
         let of = |list: &[usize], n| {
             let s = Settings { screens: list.iter().map(|m| SavedScreen::new(*m)).collect(), ..Default::default() };
             s.with_monitor(n).screens.iter().map(|s| s.monitor).collect::<Vec<_>>()
         };
         assert_eq!(of(&[], None), [1]);
         assert_eq!(of(&[], Some(2)), [2]);
-        assert_eq!(of(&[1, 2, 1], None), [1, 2]);
+        assert_eq!(of(&[1, 1], None), [1, 1]);
         assert_eq!(of(&[1, 2], Some(2)), [1, 2]);
         assert_eq!(of(&[1, 2], Some(3)), [3, 2]);
+        let window = SavedScreen { window: Some(Name { exe: "a.exe".into(), title: "A".into() }), ..SavedScreen::new(1) };
+        let s = Settings { screens: vec![window], ..Default::default() };
+        assert!(s.clone().with_monitor(None).screens[0].window.is_some());
+        assert!(s.with_monitor(Some(1)).screens[0].shows(1));
     }
 
     #[test]

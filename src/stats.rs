@@ -16,7 +16,7 @@ const WINDOW: i64 = 5 * 10_000_000;
 
 #[derive(Default)]
 pub struct Stats {
-    /// The monitor being timed, when several are captured.
+    /// The `id` of the screen being timed, when there are several.
     pub source: usize,
     /// (when the frame is due on the monitor, when we'd handed it over)
     frames: VecDeque<(i64, i64)>,

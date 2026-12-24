@@ -1,7 +1,10 @@
 //! Draws the keyboard and menus.
 use crate::board::{Board, Kind, ALTGR, SHIFT, SIZE};
-use crate::menu::{Icon, Look, Menu, SLIDER_INSET};
+use crate::menu::{Icon, Look, Menu, LIST, SLIDER_INSET};
 use glam::{Affine2, Vec2};
+use crate::window::Image;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::{w, Interface, Result, BOOL, PCWSTR};
 use windows_numerics::{Matrix3x2, Vector2};
@@ -9,7 +12,7 @@ use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGISurface};
 
 /// In Windows' icon font.
@@ -32,7 +35,6 @@ const LATCHED: u32 = 0x2C7F6E;
 const ACCENT: u32 = 0x55CDB1;
 const TEXT: u32 = 0xF2F4F5;
 const DIM: u32 = 0x9AA5B0;
-const FAINT: u32 = 0x5C646E;
 const DARK: u32 = 0x15181D;
 
 /// Corners of panels, and of the tiles on them.
@@ -72,6 +74,8 @@ pub struct Kit {
     factory: ID2D1Factory1,
     /// Lines without spikes at sharp corners.
     soft: ID2D1StrokeStyle1,
+    /// Apps' icons, for the list that's open.
+    pictures: RefCell<HashMap<usize, ID2D1Bitmap1>>,
 }
 
 impl Kit {
@@ -96,13 +100,17 @@ impl Kit {
             };
             let font = |px, weight, align| face(w!("Segoe UI"), px, weight, align);
             let (normal, bold, centre) = (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER);
+            // Window titles can be too long for where they go, so they end in dots.
+            let left = font(34.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
+            left.SetTrimming(&trim, &fonts.CreateEllipsisTrimmingSign(&left)?)?;
             Ok(Rc::new(Kit {
                 device: device.clone(),
                 brush: context.CreateSolidColorBrush(&color(TEXT), None)?,
                 clock: font(64.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 big: font(44.0, normal, centre)?,
                 menu: font(34.0, bold, centre)?,
-                left: font(34.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                left,
                 right: font(34.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
                 word: font(28.0, bold, centre)?,
                 small: font(26.0, normal, centre)?,
@@ -116,8 +124,27 @@ impl Kit {
                 soft: factory.CreateStrokeStyle(&D2D1_STROKE_STYLE_PROPERTIES1 { lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() }, None)?,
                 factory,
                 context,
+                pictures: RefCell::default(),
             }))
         }
+    }
+
+    /// Gets a picture ready to be drawn as `Icon::Picture(number)`.
+    pub fn keep_picture(&self, number: usize, image: &Image) -> Result<()> {
+        let (width, height) = image.size;
+        let properties = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_R8G8B8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let bitmap = unsafe { self.context.CreateBitmap(D2D_SIZE_U { width, height }, Some(image.pixels.as_ptr() as _), width * 4, &properties)? };
+        self.pictures.borrow_mut().insert(number, bitmap);
+        Ok(())
+    }
+
+    pub fn forget_pictures(&self) {
+        self.pictures.borrow_mut().clear();
     }
 
     fn tile(&self, [x, y, w, h]: [f32; 4], radius: f32, fill: u32) {
@@ -202,6 +229,17 @@ impl Kit {
     fn icon(&self, icon: Icon, big: bool, [x, y, w, h]: [f32; 4], ink: u32) {
         match icon {
             Icon::Glyph(c) => self.text(c.encode_utf8(&mut [0; 4]), if big { &self.icon_big } else { &self.icon }, [x, y, w, h], ink),
+            Icon::Picture(n) => {
+                let pictures = self.pictures.borrow();
+                let Some(picture) = pictures.get(&n) else { return };
+                let size = unsafe { picture.GetSize() };
+                // Fitted to a square in the middle, a little bigger than the other icons.
+                let scale = 44.0 / size.width.max(size.height);
+                let (w2, h2) = (size.width * scale / 2.0, size.height * scale / 2.0);
+                let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                let rect = D2D_RECT_F { left: cx - w2, top: cy - h2, right: cx + w2, bottom: cy + h2 };
+                unsafe { self.context.DrawBitmap(picture, Some(&rect), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
+            }
             // A curved screen and someone in the middle of it, from above.
             Icon::Wrap => {
                 let (cx, cy) = (x + w / 2.0, y + h / 2.0 + 6.0);
@@ -365,6 +403,15 @@ impl Painter {
             for (i, item) in menu.items.iter().enumerate() {
                 let hover = menu.hover.contains(&Some(i));
                 let [x, y, w, h] = item.rect;
+                let listed = matches!(item.look, Look::Choice { .. });
+                if listed && (y + h <= LIST[1] || y >= LIST[1] + LIST[3]) {
+                    continue;
+                }
+                if listed {
+                    let [left, top, wide, tall] = LIST;
+                    let rect = D2D_RECT_F { left, top, right: left + wide, bottom: top + tall };
+                    unsafe { p.context.PushAxisAlignedClip(&rect, D2D1_ANTIALIAS_MODE_ALIASED) };
+                }
                 let inset = SLIDER_INSET;
                 let inside = [x + inset, y, w - inset * 2.0, h];
                 match item.look {
@@ -373,16 +420,20 @@ impl Painter {
                     Look::Date => p.text(&item.text, &p.date, item.rect, DIM),
                     Look::Title => p.text(&item.text, &p.title, item.rect, TEXT),
                     Look::Heading => p.text(&item.text, &p.head, item.rect, DIM),
-                    Look::Button { icon, lit, enabled } => {
+                    Look::Button { icon, lit } | Look::Choice { icon, lit } => {
                         let (fill, ink) = match () {
-                            _ if !enabled => (SPECIAL, FAINT),
                             _ if menu.is_down(i) => (DOWN, DARK),
                             _ if hover => (HOVER, TEXT),
                             _ if lit => (LATCHED, TEXT),
                             _ => (KEY, TEXT),
                         };
                         p.tile(item.rect, ROUND, fill);
-                        if h > 100.0 {
+                        if listed {
+                            // The font's icons sit a little high.
+                            let down = if matches!(icon, Icon::Picture(_)) { 0.0 } else { 3.0 };
+                            p.icon(icon, false, [inside[0], y + down, 44.0, h], ink);
+                            p.text(&item.text, &p.left, [inside[0] + 62.0, y, inside[2] - 62.0, h], ink);
+                        } else if h > 100.0 {
                             p.icon(icon, true, [x, y + 12.0, w, 50.0], ink);
                             p.text(&item.text, &p.caption, [x, y + h - 42.0, w, 34.0], ink);
                         } else {
@@ -393,6 +444,7 @@ impl Painter {
                             p.text(&item.text, &p.menu, [left + 48.0, y, words, h], ink);
                         }
                     }
+                    Look::Thumb => p.tile(item.rect, w / 2.0, HOVER),
                     Look::Slider(v) => {
                         p.tile(item.rect, ROUND, if hover { HOVER } else { KEY });
                         let words = [inside[0], y + 6.0, inside[2], h * 0.6];
@@ -410,6 +462,9 @@ impl Painter {
                         p.tile([sx, sy, 76.0, 42.0], 21.0, if on { ACCENT } else { BACK });
                         p.tile([if on { sx + 39.0 } else { sx + 5.0 }, sy + 5.0, 32.0, 32.0], 16.0, if on { DARK } else { DIM });
                     }
+                }
+                if listed {
+                    unsafe { p.context.PopAxisAlignedClip() };
                 }
             }
             Ok(())

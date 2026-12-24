@@ -137,7 +137,7 @@ fn bench(number: usize, seconds: u64) -> Result<(), String> {
     let device = capture::create_device(None).map_err(|e| e.to_string())?;
     let stats = Arc::new(Mutex::new(stats::Stats::default()));
     let sink = stats.clone();
-    let _capture = capture::Capture::monitor(&device, monitor.handle, move |_, t| sink.lock().unwrap().add(t, stats::now()))
+    let _capture = capture::Capture::new(&device, capture::Subject::Monitor(monitor.handle), move |_, t| sink.lock().unwrap().add(t, stats::now()))
         .map_err(|e| e.to_string())?;
     for _ in 0..seconds {
         std::thread::sleep(Duration::from_secs(1));
