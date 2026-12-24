@@ -1,76 +1,124 @@
 # <img src="assets/icon.png" width="40" alt=""> Panorama
 
-Panorama is a lightweight desktop overlay for SteamVR. It puts your Windows desktop on curved screens that you can grab and move around while you're in a SteamVR game. Each screen shows a whole monitor or a single window, and you can have as many as you like.
+Panorama is a lightweight desktop overlay for SteamVR on Windows 11. It displays monitors and individual application windows as curved, repositionable screens inside any SteamVR application, with laser pointer input and a full virtual keyboard.
 
-It's a small native app written in Rust, with no game engine or browser inside it, so it uses little CPU and memory. Screens you've hidden aren't captured at all.
+It is a native Rust application built directly on the Windows and OpenVR APIs, with no game engine or embedded browser.
 
-**[Download the latest version](../../releases/latest)**
+**[Download the latest release](../../releases/latest)**
 
-## What you need
+<img src="docs/images/screen-controls.png" width="720" alt="Screen toolbar: Curve, Wrap around me, Opacity, Face me, Source, Pin, Keyboard and Close, with the opacity slider open">
 
-- Windows 11. Before version 24H2, the picture may be limited to 60 fps.
-- SteamVR
-- Quest Touch controllers. Others have no default buttons yet, so you'd have to set them all up in SteamVR's controller settings.
+## Features
 
-## Starting it
+- Multiple simultaneous screens, each showing a monitor or a single window
+- Curvature, size and opacity set per screen, with automatic curvature based on viewing distance
+- Direct manipulation: screens can be moved and resized at any time, with adjustable smoothing and auto-levelling
+- Mouse input from either controller: left, right and middle click, drag and scroll
+- Virtual keyboard with two-handed input, haptics and support for the active Windows keyboard layout
+- Wrist-mounted menu for common actions and in-headset settings
+- Pinned screens, which remain visible while the others are hidden
+- Optional blocking of game input while pointing at a screen
+- Persistent layout, restored relative to the user's position and heading
 
-1. Extract the whole zip to a folder.
-2. Start SteamVR.
-3. Open `panorama.exe`. It isn't signed, so Windows may warn you about it. Choose "More info", then "Run anyway".
+## Requirements
 
-Your main monitor appears in front of you, and a small settings window opens on the desktop. Closing that window closes Panorama.
-
-## Using it
-
-Point at a screen and pull the trigger to click. Hold grip to pick it up and move it, which works at any time. Double-press X to hide everything, and again to bring it back.
-
-| To do this | Use |
+| | |
 |---|---|
-| Show or hide everything | Double-press X |
-| Click or drag | Trigger |
-| Right click | B, or Y on the left |
-| Middle click | Press the stick |
-| Scroll | Stick up or down |
-| Move a screen, menu or the keyboard | Hold grip |
-| Push or pull it | Stick, while holding grip |
-| Resize it | Hold grip and trigger, and move your hand forward or back |
+| Operating system | Windows 11. Version 24H2 or later is needed for capture above 60 fps. |
+| Runtime | SteamVR |
+| Controllers | Meta Quest Touch. Other controllers have no default bindings and must be configured in SteamVR. |
 
-You can change these in SteamVR's controller settings, under Panorama.
+## Installation
+
+1. Download the latest release and extract the entire archive.
+2. Start SteamVR.
+3. Run `panorama.exe`.
+
+The executable is not code-signed, so Windows SmartScreen may show a warning on first launch. Select **More info**, then **Run anyway**.
+
+On launch, the primary monitor appears in VR and a settings window opens on the desktop. Closing the settings window exits Panorama.
+
+To uninstall, delete the extracted folder and `%APPDATA%\Panorama`.
+
+## Controls
+
+Default bindings for Quest Touch controllers:
+
+| Action | Input |
+|---|---|
+| Show or hide all screens | Double-press X |
+| Left click, drag | Trigger |
+| Right click | B (right) or Y (left) |
+| Middle click | Thumbstick press |
+| Scroll | Thumbstick up or down |
+| Move | Hold grip |
+| Adjust distance | Thumbstick while holding grip |
+| Resize | Hold grip and trigger, then move the hand forward or back |
+| Open the wrist menu | Rotate the underside of the left wrist towards you |
+
+Bindings can be changed in SteamVR's controller settings, under Panorama.
+
+## Usage
 
 ### Wrist menu
 
-Twist the underside of your left wrist towards you to open it. Add screen gives you another screen, and Recenter brings them all back in front of you. If the menu is in an awkward place, grip it with your other hand and move it.
+<img src="docs/images/wrist-menu.png" width="480" alt="Wrist menu with the time, date, session length, and buttons for Hide, Keyboard, Recenter, Add screen and Settings">
 
-<img src="docs/images/wrist-menu.png" width="480" alt="The wrist menu, with the time, the date, time in VR, and buttons for Hide, Keyboard, Recenter, Add screen and Settings">
+The wrist menu shows or hides screens, opens the keyboard, recenters the layout, adds screens and opens the settings. To reposition it, grip it with the opposite hand. It can also be assigned to the right wrist.
 
-### Screen controls
+### Screen toolbar
 
-The small arrow on a screen's bottom edge slides these out. Wrap around me curves the screen so that all of it is the same distance from you. Source changes which monitor or window it shows. A pinned screen stays up when you hide the rest, though you can't click it until they're back.
+Each screen has a toolbar, opened with the arrow tab on its bottom edge.
 
-<img src="docs/images/screen-controls.png" width="720" alt="A screen's controls: Curve, Wrap around me, Opacity, Face me, Source, Pin, Keyboard and Close, with the opacity slider open">
+| Control | Function |
+|---|---|
+| Curve | Adjusts the curvature |
+| Wrap around me | Matches the curvature to the viewing distance, so the whole screen is equidistant from the viewer |
+| Opacity | Adjusts the opacity, from 10% to 100% |
+| Face me | Rotates the screen to face the viewer and levels it |
+| Source | Selects the monitor or window to display |
+| Pin | Keeps the screen visible while others are hidden. Pinned screens ignore input until the others are shown again. |
+| Keyboard | Opens or closes the keyboard |
+| Close | Removes the screen |
+
+Controls can be reordered or removed in the settings.
 
 ### Keyboard
 
-It uses whichever layout Windows is using, and you can type with both hands. The trigger only needs a light pull. Tap Shift, Ctrl, Alt or Win to use it for the next key, or hold it while you type with the other hand.
+<img src="docs/images/keyboard.png" width="720" alt="Virtual keyboard with function keys, navigation keys, and Copy and Paste keys">
 
-<img src="docs/images/keyboard.png" width="720" alt="The keyboard, with function keys, arrows, and Copy and Paste keys">
+The keyboard follows the active Windows layout and accepts input from both controllers. Tapping Shift, Ctrl, Alt or Win applies it to the next key only. Holding it applies it to every key typed with the other hand.
 
 ### Settings
 
-Settings is on the wrist menu. You can change how screens move, how far the laser reaches, how loud the keys are, and which buttons a screen has. Point at a setting to see what it does.
+<img src="docs/images/settings.png" width="480" alt="Settings panel, showing the page for selecting and ordering toolbar controls">
 
-<img src="docs/images/settings.png" width="480" alt="The settings, on the page for choosing and reordering a screen's controls">
+Settings are available from the wrist menu, and most are also in the desktop window. They cover movement, pointing, the keyboard, the wrist menu and the screen toolbar. Pointing at a setting in VR displays a description of it.
 
-## If something goes wrong
+## Architecture
 
-Open an issue with your headset, what you were doing, and `log.txt` from `%APPDATA%\Panorama`. Your settings are in the same folder.
+- **Capture** uses Windows.Graphics.Capture. Frames stay on the GPU: each is copied into a ring of shared Direct3D 11 textures and submitted to the SteamVR compositor as an OpenVR overlay.
+- **Capture is independent of input.** New frames are submitted as they arrive, on a separate thread from controller handling.
+- **Idle cost is kept low.** Hidden screens are not captured, and controller polling drops to about 30 Hz when nothing is being pointed at or held.
+- **The interface** is drawn with Direct2D and DirectWrite.
+- **Input** is sent to Windows through `SendInput`, and controllers are read through SteamVR Input.
 
-To remove Panorama, delete the folder you extracted and `%APPDATA%\Panorama`.
+See [docs/design.md](docs/design.md) for detailed behaviour and design decisions.
 
-## Building it yourself
+## Building from source
 
-With Rust and its MSVC toolchain installed, start SteamVR and run `cargo run --release`. There's more in [docs/development.md](docs/development.md), and the thinking behind how it all works is in [docs/design.md](docs/design.md).
+Requires Rust with the MSVC toolchain.
+
+```
+cargo build --release
+```
+
+The executable and the files it needs are written to `target\release`. See [docs/development.md](docs/development.md) for testing, profiling and packaging.
+
+## Troubleshooting
+
+Errors and crashes are logged to `%APPDATA%\Panorama\log.txt`. When opening an issue, please include this file, your headset model and the steps to reproduce the problem.
 
 ## Licence
 
-[MIT](LICENSE). `vendor/openvr` holds Valve's OpenVR header and DLL, under their own licence.
+Panorama is released under the [MIT licence](LICENSE). The OpenVR header and library in `vendor/openvr` are distributed under Valve's own licence.
