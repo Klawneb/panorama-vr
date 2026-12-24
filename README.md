@@ -1,8 +1,8 @@
 # <img src="assets/icon.png" width="40" alt=""> Panorama
 
-Panorama puts your Windows desktop in SteamVR, on curved screens you can grab and move around. Each screen shows a whole monitor or a single window, and you can have as many as you like.
+Panorama is a lightweight desktop overlay for SteamVR. It puts your Windows desktop on curved screens that you can grab and move around while you're in a SteamVR game. Each screen shows a whole monitor or a single window, and you can have as many as you like.
 
-I made it to replace XSOverlay for myself. What I cared about most was a smooth picture, then making screens easy to curve, then using little CPU and memory.
+It's a small native app written in Rust, with no game engine or browser inside it, so it uses little CPU and memory. Screens you've hidden aren't captured at all.
 
 **[Download the latest version](../../releases/latest)**
 
