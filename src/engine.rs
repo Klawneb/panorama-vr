@@ -572,6 +572,7 @@ impl Engine {
             let (time, date) = clock::now();
             self.clock = (time, date, clock::in_vr(self.in_vr_since.elapsed()), now);
         }
+        self.wrist.menu.back = menu::wrist_back(&self.settings);
         self.wrist.set(menu::wrist(&self.clock.0, &self.clock.1, &self.clock.2, self.visible, &self.settings, self.settings_open()))?;
         self.wrist.show()?;
         Ok(Some(pose))
@@ -790,6 +791,8 @@ impl Engine {
             Switch::BlockGame => self.settings.block = on,
             Switch::Keyboard => return self.set_keyboard(on),
             Switch::WristWhileHidden => self.settings.wrist_while_hidden = on,
+            Switch::WristTime => self.settings.wrist_time = on,
+            Switch::WristDate => self.settings.wrist_date = on,
             Switch::WristTimer => self.settings.wrist_timer = on,
             Switch::FullBar => self.settings.full_bar = on,
             Switch::BarText => self.settings.bar_text = on,
@@ -1383,7 +1386,7 @@ mod tests {
 
         // Wrist menu: only when it's turned to face them
         e.raise_wrist(true);
-        assert!(e.wrist.shown && e.wrist_alpha == 1.0 && e.wrist.menu.items[0].text.contains(':'));
+        assert!(e.wrist.shown && e.wrist_alpha == 1.0 && e.wrist.menu.items.iter().any(|i| i.look == menu::Look::Clock && i.text.contains(':')));
         let looking = e.body.head.unwrap().rot;
         e.body.head.as_mut().unwrap().rot = Quat::from_rotation_y(1.5);
         e.run_for(20);

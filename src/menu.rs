@@ -46,7 +46,8 @@ pub enum Icon {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
     Clock,
-    Date,
+    /// Smaller words beside the clock, or instead of it.
+    Date { right: bool },
     Title,
     /// What the setting that was last pointed at does. The setting's name is its text, and the rest is its value.
     About,
@@ -376,10 +377,17 @@ const POPUP_SECONDS: f32 = 1.0;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
 
+/// The part of the wrist menu that's there. It loses height from the top when there's less to show above the buttons.
+pub fn wrist_back(s: &Settings) -> [f32; 4] {
+    let top = match (s.wrist_time, s.wrist_date || s.wrist_timer) {
+        (true, _) => 0.0,
+        (false, true) => 36.0,
+        (false, false) => 82.0,
+    };
+    [0.0, top, WRIST.0 as f32, WRIST.1 as f32 - top]
+}
+
 pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Settings, panel_open: bool) -> Vec<Item> {
-    // The date and the time in VR are stacked opposite the clock, or the date's there alone.
-    let timer = settings.wrist_timer;
-    let mut items = vec![words([28.0, 10.0, 340.0, 80.0], time, Look::Clock), words([376.0, 14.0, 306.0, if timer { 36.0 } else { 72.0 }], date, Look::Date)];
     let (hide, show) = ((Icon::Glyph('\u{ED1A}'), "Hide"), (Icon::Glyph('\u{E890}'), "Show"));
     let buttons = [
         (if visible { hide } else { show }, Action::Toggle, false),
@@ -388,11 +396,24 @@ pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Sett
         ((Icon::Glyph('\u{E710}'), "Add screen"), Action::AddScreen, false),
         ((Icon::Glyph('\u{E713}'), "Settings"), Action::Settings, visible && panel_open),
     ];
+    // Buttons come first, so they keep their places in the list whatever's shown above them.
+    let mut items = Vec::new();
     for (i, ((icon, text), action, lit)) in buttons.into_iter().enumerate() {
         items.push(button([14.0 + i as f32 * 138.0, 96.0, 130.0, 106.0], icon, text, action, lit));
     }
-    if timer {
-        items.push(words([376.0, 50.0, 306.0, 36.0], in_vr, Look::Date));
+    let small: Vec<&str> = [(settings.wrist_date, date), (settings.wrist_timer, in_vr)].into_iter().filter(|s| s.0).map(|s| s.1).collect();
+    if settings.wrist_time {
+        items.push(words([28.0, 10.0, 340.0, 80.0], time, Look::Clock));
+        // Stacked opposite the clock, or level with it if there's only one.
+        for (i, text) in small.iter().enumerate() {
+            let (y, h) = if small.len() > 1 { (14.0 + i as f32 * 36.0, 36.0) } else { (14.0, 72.0) };
+            items.push(words([376.0, y, 306.0, h], text, Look::Date { right: true }));
+        }
+    } else {
+        // One at each end of a single line.
+        for (i, text) in small.iter().enumerate() {
+            items.push(words([if i == 0 { 28.0 } else { 376.0 }, 48.0, 306.0, 40.0], text, Look::Date { right: i > 0 }));
+        }
     }
     items
 }
@@ -508,7 +529,9 @@ fn explain(action: Action) -> Option<(&'static str, &'static str)> {
             Switch::BlockGame => ("Block game input while pointing", "Stops the game reacting to a controller while it's pointing at a screen, menu or keyboard."),
             Switch::RightWrist => ("Wear on right hand", "Puts the wrist menu on your right wrist instead of your left, in its usual place."),
             Switch::WristWhileHidden => ("Show when screens are hidden", "Lets you open the wrist menu while your screens are hidden."),
-            Switch::WristTimer => ("Show time in VR", "Shows how long SteamVR has been running, next to the clock."),
+            Switch::WristTime => ("Show time", "Shows the time on the wrist menu."),
+            Switch::WristDate => ("Show date", "Shows the day and date on the wrist menu."),
+            Switch::WristTimer => ("Show time in VR", "Shows how long SteamVR has been running on the wrist menu."),
             Switch::BarText => ("Text on buttons", "Names the buttons on each screen's bar. Off leaves just icons, which name themselves when you point at one for a second."),
             Switch::Has(part) => (describe(part).1, match part {
                 Part::Curve => "Has a slider for how much the screen bends.",
@@ -565,7 +588,13 @@ pub fn panel(s: &Settings, about: Option<Action>) -> Vec<Item> {
     let switches: &[(&str, Switch)] = match s.page {
         Page::Moving | Page::Keyboard => &[],
         Page::Pointing => &[("Block game input while pointing", Switch::BlockGame)],
-        Page::Wrist => &[("Wear on right hand", Switch::RightWrist), ("Show when screens are hidden", Switch::WristWhileHidden), ("Show time in VR", Switch::WristTimer)],
+        Page::Wrist => &[
+            ("Wear on right hand", Switch::RightWrist),
+            ("Show when screens are hidden", Switch::WristWhileHidden),
+            ("Show time", Switch::WristTime),
+            ("Show date", Switch::WristDate),
+            ("Show time in VR", Switch::WristTimer),
+        ],
         Page::Bar => &[("Text on buttons", Switch::BarText)],
     };
     for (text, switch) in switches {
@@ -693,6 +722,28 @@ mod tests {
     }
 
     #[test]
+    fn the_wrist_menu_shows_what_is_chosen() {
+        let texts = ["01:23", "Tue 22 Dec", "1h 5m in VR"];
+        for n in 0..8 {
+            let on = [n & 1 != 0, n & 2 != 0, n & 4 != 0];
+            let s = Settings { wrist_time: on[0], wrist_date: on[1], wrist_timer: on[2], ..Default::default() };
+            let items = wrist(texts[0], texts[1], texts[2], true, &s, false);
+            assert_eq!(texts.map(|t| items.iter().any(|i| i.text == t)), on);
+            assert!(items[..5].iter().all(|i| i.action.is_some()) && items.len() == 5 + on.iter().filter(|o| **o).count());
+            let [_, top, _, tall] = wrist_back(&s);
+            assert_eq!(top + tall, WRIST.1 as f32);
+            for (i, a) in items.iter().enumerate() {
+                let [x, y, w, h] = a.rect;
+                assert!(y >= top && y + h <= top + tall, "{} is on it", a.text);
+                for b in &items[i + 1..] {
+                    let [u, v, p, q] = b.rect;
+                    assert!(x + w <= u || u + p <= x || y + h <= v || v + q <= y, "{} overlaps {}", a.text, b.text);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_bar_is_smaller_without_text() {
         let (large, small) = (bar_back(&with_text(true), 1.0, false), bar_back(&with_text(false), 1.0, false));
         assert!(small[2] < large[2] * 0.6);
@@ -771,7 +822,7 @@ mod tests {
         let all: Vec<Action> = Page::ALL.into_iter().flat_map(|p| panel(&on_page(p), None)).filter_map(|i| i.action).filter(|a| !matches!(a, Action::Page(_))).collect();
         assert!(all.iter().enumerate().all(|(i, a)| !all[..i].contains(a)), "none twice");
         // Sliders, switches, then a handle and a checkbox for each of the bar's controls.
-        assert_eq!(all.len(), 9 + 5 + Part::ALL.len() * 2);
+        assert_eq!(all.len(), 9 + 7 + Part::ALL.len() * 2);
     }
 
     #[test]

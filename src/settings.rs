@@ -65,6 +65,8 @@ pub enum Switch {
     Keyboard,
     RightWrist,
     WristWhileHidden,
+    WristTime,
+    WristDate,
     WristTimer,
     FullBar,
     BarText,
@@ -220,6 +222,9 @@ pub struct Settings {
     pub buzz: f32,
     pub right_wrist: bool,
     pub wrist_while_hidden: bool,
+    /// Whether the wrist menu shows the time.
+    pub wrist_time: bool,
+    pub wrist_date: bool,
     /// Whether the wrist menu shows how long they've been in VR.
     pub wrist_timer: bool,
     /// The wrist menu shows once the wrist is twisted to within this many degrees of turning it towards you.
@@ -252,6 +257,8 @@ impl Default for Settings {
             buzz: 0.5,
             right_wrist: false,
             wrist_while_hidden: true,
+            wrist_time: true,
+            wrist_date: true,
             wrist_timer: true,
             wrist_angle: 45.0,
             wrist_width: 0.169,
@@ -313,6 +320,8 @@ impl Settings {
             Switch::Keyboard => self.keyboard,
             Switch::RightWrist => self.right_wrist,
             Switch::WristWhileHidden => self.wrist_while_hidden,
+            Switch::WristTime => self.wrist_time,
+            Switch::WristDate => self.wrist_date,
             Switch::WristTimer => self.wrist_timer,
             Switch::FullBar => self.full_bar,
             Switch::BarText => self.bar_text,
@@ -406,6 +415,8 @@ impl Settings {
                 ("wrist_on_right", [v]) => s.right_wrist = *v != 0.0,
                 ("wrist_while_hidden", [v]) => s.wrist_while_hidden = *v != 0.0,
                 ("wrist_angle", [v]) => s.wrist_angle = within(Knob::WristAngle, *v),
+                ("wrist_time", [v]) => s.wrist_time = *v != 0.0,
+                ("wrist_date", [v]) => s.wrist_date = *v != 0.0,
                 ("wrist_timer", [v]) => s.wrist_timer = *v != 0.0,
                 // Written by versions with the bigger menu, which was 900 across. Keeps the text the same size.
                 ("wrist_width", [v]) => s.wrist_width = (v * menu::WRIST.0 as f32 / 900.0).clamp(WRIST_WIDTHS.0, WRIST_WIDTHS.1),
@@ -459,6 +470,8 @@ impl Settings {
             ("wrist_on_right", self.right_wrist as u8 as f32),
             ("wrist_while_hidden", self.wrist_while_hidden as u8 as f32),
             ("wrist_angle", self.wrist_angle),
+            ("wrist_time", self.wrist_time as u8 as f32),
+            ("wrist_date", self.wrist_date as u8 as f32),
             ("wrist_timer", self.wrist_timer as u8 as f32),
             ("wrist_menu_width", self.wrist_width),
         ] {
@@ -507,6 +520,8 @@ mod tests {
             buzz: 0.75,
             right_wrist: true,
             wrist_while_hidden: false,
+            wrist_time: false,
+            wrist_date: false,
             wrist_timer: false,
             wrist_angle: 50.0,
             wrist_width: 0.3,

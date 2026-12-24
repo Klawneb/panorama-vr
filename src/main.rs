@@ -42,11 +42,13 @@ const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 12] = [
     (w!("Vibration"), Knob::Buzz, 0, 100, 0.01),
     (w!("Wrist twist"), Knob::WristAngle, 15, 90, 1.0),
 ];
-const SWITCHES: [(PCWSTR, Switch); 6] = [
+const SWITCHES: [(PCWSTR, Switch); 8] = [
     (w!("Keyboard"), Switch::Keyboard),
     (w!("Block game input while pointing"), Switch::BlockGame),
     (w!("Wrist menu on right hand"), Switch::RightWrist),
     (w!("Wrist menu while screens are hidden"), Switch::WristWhileHidden),
+    (w!("Time on wrist menu"), Switch::WristTime),
+    (w!("Date on wrist menu"), Switch::WristDate),
     (w!("Time in VR on wrist menu"), Switch::WristTimer),
     (w!("Text on screen control buttons"), Switch::BarText),
 ];
@@ -227,7 +229,7 @@ fn create_panel(commands: Sender<Command>, stats: Arc<Mutex<stats::Stats>>, view
             ..Default::default()
         });
         let window = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Panorama"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            CW_USEDEFAULT, CW_USEDEFAULT, 640, 684, None, None, Some(hinst), None)?;
+            CW_USEDEFAULT, CW_USEDEFAULT, 640, 720, None, None, Some(hinst), None)?;
         let font = GetStockObject(DEFAULT_GUI_FONT);
         let child = |class: PCWSTR, text: PCWSTR, style: i32, x: i32, y: i32, cx: i32, id: usize| -> windows::core::Result<HWND> {
             let h = CreateWindowExW(WINDOW_EX_STYLE(0), class, text, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style as u32), x, y, cx, 30,
@@ -258,7 +260,7 @@ fn create_panel(commands: Sender<Command>, stats: Arc<Mutex<stats::Stats>>, view
             let (x, y) = (100 + 256 * (i as i32 % 2), y + ROW * (i as i32 / 2));
             switches.push(child(w!("BUTTON"), label, BS_AUTOCHECKBOX, x, y, 250, ID_SWITCH + i)?);
         }
-        y += ROW * 3;
+        y += ROW * SWITCHES.len().div_ceil(2) as i32;
         let status = child(w!("STATIC"), w!(""), 0, 14, y + 6, 600, 0)?;
         let panel = Panel { commands, stats, view, sliders, toggle, switches, status, visible: Cell::new(true) };
         PANEL.with_borrow_mut(|p| *p = Some(panel));

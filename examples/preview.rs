@@ -136,5 +136,13 @@ fn main() -> windows::core::Result<()> {
         m.hover[0] = Some(4);
         save(&device, &Painter::new(&kit, size)?.menu(&m)?, &format!("{folder}/{name}.bmp"))?;
     }
+    // Every mix of what the wrist menu can show.
+    for n in 0..8 {
+        let s = Settings { wrist_time: n & 1 != 0, wrist_date: n & 2 != 0, wrist_timer: n & 4 != 0, ..Default::default() };
+        let mut m = menu::Menu::new(menu::WRIST);
+        m.back = menu::wrist_back(&s);
+        m.set(menu::wrist(&time, &date, "1h 5m in VR", true, &s, false));
+        save(&device, &Painter::new(&kit, menu::WRIST)?.menu(&m)?, &format!("{folder}/wrist_{n}.bmp"))?;
+    }
     Ok(())
 }

@@ -69,6 +69,7 @@ pub struct Kit {
     caption: IDWriteTextFormat,
     title: IDWriteTextFormat,
     date: IDWriteTextFormat,
+    date_right: IDWriteTextFormat,
     icon: IDWriteTextFormat,
     icon_big: IDWriteTextFormat,
     fonts: IDWriteFactory,
@@ -121,7 +122,8 @@ impl Kit {
                 about,
                 caption: font(22.0, bold, centre)?,
                 title: font(44.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-                date: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+                date: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                date_right: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
                 icon: face(icons, 32.0, normal, centre)?,
                 icon_big: face(icons, 42.0, normal, centre)?,
                 fonts,
@@ -463,7 +465,7 @@ impl Painter {
                 match item.look {
                     Look::Arrow(_) => {}
                     Look::Clock => p.text(&item.text, &p.clock, rect, TEXT),
-                    Look::Date => p.text(&item.text, &p.date, rect, DIM),
+                    Look::Date { right } => p.text(&item.text, if right { &p.date_right } else { &p.date }, rect, DIM),
                     Look::Title => p.text(&item.text, &p.title, rect, TEXT),
                     Look::About => {
                         p.tile([x, y, w, LINE], 0.0, EDGE);
