@@ -30,15 +30,16 @@ Add screen on the wrist menu gives you another screen. Pick a monitor or one app
 Point at the list and move the stick to scroll it.
 To change it later, press Source in the screen's controls.
 
-Screens keep facing you as you move them, unless you turn them a fair way. "Face me" in the settings sets how
-far. Face me in a screen's controls turns it towards you where it is.
+Screens keep facing you as you move them, unless you turn them a fair way. "Keep facing me" in the settings sets
+how far. Face me in a screen's controls turns it towards you where it is.
 
 The keyboard opens from the wrist menu. The small arrow on a screen's bottom edge opens its controls.
 Turn off "Text on buttons" in the settings to make those controls smaller, with just icons.
 Point at an icon for a second to see what it is.
 Under "Screen controls" in the wrist menu's settings, untick any you don't want. Drag them up or down by the
 dots to change their order.
-If the wrist menu is hard to open, lower "Wrist twist" or press "Reset wrist menu" in the settings window.
+Point at any setting there to see what it does, at the bottom.
+If the wrist menu is hard to open, raise "Wrist twist" or press "Reset wrist menu" in the settings window.
 You can change the buttons in SteamVR's controller settings, under Panorama.
 
 If something goes wrong

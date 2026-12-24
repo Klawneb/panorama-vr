@@ -34,7 +34,7 @@ const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 12] = [
     (w!("Opacity"), Knob::Opacity, 10, 100, 0.01),
     (w!("Glide"), Knob::Glide, 5, 80, 0.01),
     (w!("Keep level"), Knob::Level, 0, 30, 1.0),
-    (w!("Face me"), Knob::Face, 0, 45, 1.0),
+    (w!("Keep facing"), Knob::Face, 0, 45, 1.0),
     (w!("Laser"), Knob::Laser, 0, 100, 0.01),
     (w!("Cursor size"), Knob::Cursor, 50, 250, 0.01),
     (w!("Key opacity"), Knob::KeyOpacity, 20, 100, 0.01),

@@ -103,9 +103,9 @@ enum Sheet {
 }
 
 impl Sheet {
-    fn items(&self, settings: &Settings) -> Vec<menu::Item> {
+    fn items(&self, settings: &Settings, about: Option<Action>) -> Vec<menu::Item> {
         match self {
-            Sheet::Settings => menu::panel(settings),
+            Sheet::Settings => menu::panel(settings, about),
             Sheet::Sources { rows, scroll, .. } => menu::sources(rows, *scroll),
         }
     }
@@ -403,7 +403,7 @@ impl Engine {
             }
             let (pressed, _) = panel.frame(dt, &pointing, upright, |h, s| buzz(input, h, s * feel.buzz))?;
             events.extend(pressed.into_iter().map(|e| (e, 0)));
-            panel.set(self.sheet.items(&self.settings))?;
+            panel.set(self.sheet.items(&self.settings, panel.menu.about))?;
             let near = at(Target::Panel).contains(&true);
             closed = tab.frame(dt, &hands, at(Target::PanelTab), near, typing::closer_place(&panel.placement, panel.aspect(), panel.menu.size.0 as u32))?;
         }
@@ -990,7 +990,7 @@ impl Engine {
         panel.placement.width = size.0 as f32 * PANEL_PIXEL;
         panel.placement.pose = self.panel_place();
         panel.place()?;
-        panel.set(sheet.items(&self.settings))?;
+        panel.set(sheet.items(&self.settings, None))?;
         panel.show()?;
         self.sheet = sheet;
         self.panel = Some((panel, Tab::new(&self.vr, &self.kit, "panorama.settings.close")?));
@@ -1402,10 +1402,10 @@ mod tests {
         let p = e.panel.as_ref().expect("settings should be open").0.placement;
         // Gives what's on a page after going to it
         let turn = |e: &mut Engine, page: &str| {
-            let items = menu::panel(&e.settings);
+            let items = menu::panel(&e.settings, None);
             e.aim_item(&p, menu::PANEL, &items, page, 0.5);
             e.click();
-            menu::panel(&e.settings)
+            menu::panel(&e.settings, None)
         };
         let items = turn(&mut e, "Pointing");
         e.aim_item(&p, menu::PANEL, &items, "Laser length", 0.3);

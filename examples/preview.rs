@@ -93,7 +93,7 @@ fn main() -> windows::core::Result<()> {
     }
     let mut m = menu::Menu::new(menu::PANEL);
     few.page = Page::Bar;
-    m.set(menu::panel(&few));
+    m.set(menu::panel(&few, None));
     m.step([None; 2], [false; 2]);
     let [x, y, w, h] = m.items.iter().find(|i| i.text == "Move Pin").unwrap().rect;
     for down in [0.0, 30.0] {
@@ -102,9 +102,15 @@ fn main() -> windows::core::Result<()> {
     save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_drag.bmp"))?;
     for page in Page::ALL {
         let mut m = menu::Menu::new(menu::PANEL);
-        m.set(menu::panel(&Settings { page, ..Default::default() }));
-        m.hover[0] = Some(2);
-        save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_{}.bmp", format!("{page:?}").to_lowercase()))?;
+        let s = Settings { page, ..Default::default() };
+        let name = format!("{page:?}").to_lowercase();
+        // Each setting being pointed at, to see that its explanation fits.
+        let settings: Vec<_> = menu::panel(&s, None).into_iter().enumerate().filter(|(_, i)| !matches!(i.action, None | Some(menu::Action::Page(_)))).collect();
+        for (n, item) in settings {
+            m.set(menu::panel(&s, item.action));
+            m.hover[0] = Some(n);
+            save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_{name}_{n}.bmp"))?;
+        }
     }
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };

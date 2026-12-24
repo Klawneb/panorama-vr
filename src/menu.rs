@@ -48,6 +48,8 @@ pub enum Look {
     Clock,
     Date,
     Title,
+    /// What the setting that was last pointed at does. The setting's name is its text, and the rest is its value.
+    About,
     /// Goes to a part of the settings. Lit while that's showing.
     Page { icon: Icon, lit: bool },
     /// The icon goes above the text on tall ones, and beside it on others.
@@ -75,7 +77,7 @@ pub struct Item {
     /// Left, top, width, height in pixels.
     pub rect: [f32; 4],
     pub text: String,
-    /// Shown on the right of sliders.
+    /// Shown on the right of sliders, and under the name in explanations.
     pub value: String,
     pub look: Look,
     pub action: Option<Action>,
@@ -122,6 +124,8 @@ pub struct Menu {
     pub tip: Option<usize>,
     /// The slider that's showing beside its button, and how many seconds it has left if nothing points at it.
     pub popup: Option<(Knob, f32)>,
+    /// The last setting that was pointed at, out of those that have an explanation.
+    pub about: Option<Action>,
     pub dirty: bool,
 }
 
@@ -234,12 +238,20 @@ impl Menu {
             // What's being dragged stays under the hand, whatever it passes.
             let dragged = self.drag.filter(|d| d.hand == hand).map(|d| d.item);
             let over = dragged.or_else(|| point.and_then(|p| self.at(p)));
-            if over != self.hover[hand] {
+            let changed = over != self.hover[hand];
+            if changed {
                 self.hover[hand] = over;
                 self.rest[hand] = 0.0;
                 self.dirty = true;
                 if over.is_some() {
                     out.push(Event::Hover(hand));
+                }
+            }
+            // A slider that's being dragged keeps its explanation, whatever else the hand passes.
+            if self.held[hand].is_none() {
+                let action = over.and_then(|i| self.items.get(i)).and_then(|i| i.action);
+                if let Some(a) = action.filter(|a| changed && explain(*a).is_some()) {
+                    self.about = Some(a);
                 }
             }
             let was = std::mem::replace(&mut self.was[hand], trigger[hand]);
@@ -290,6 +302,9 @@ impl Menu {
                 }
             }
         }
+        if out.iter().any(|e| matches!(e, Event::Click(Action::Page(_)))) {
+            self.about = None;
+        }
         out
     }
 
@@ -324,8 +339,10 @@ pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
 pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
 pub const WRIST: (u32, u32) = (710, 216);
-/// Tall enough for the longest page, which is the bar's controls.
-pub const PANEL: (u32, u32) = (1084, 794);
+/// Tall enough for the longest page, which is the bar's controls, and an explanation under it.
+pub const PANEL: (u32, u32) = (1084, 938);
+/// How much of the bottom of it is for that.
+const ABOUT: f32 = 144.0;
 const PANEL_EDGE: f32 = 14.0;
 /// How wide the list of pages is.
 const PAGES: f32 = 336.0;
@@ -472,9 +489,48 @@ fn page_name(page: Page) -> (Icon, &'static str) {
     }
 }
 
+/// What a setting is called and does. Short enough for two lines.
+fn explain(action: Action) -> Option<(&'static str, &'static str)> {
+    Some(match action {
+        Action::Set(knob) => match knob {
+            Knob::Glide => ("Glide", "How long things you move take to catch up with your hand and settle. Lower feels tighter, higher feels smoother."),
+            Knob::Level => ("Keep level", "Things you move stay level until you tilt your hand further than this. 0 turns it off."),
+            Knob::Face => ("Keep facing me", "Things you move keep facing you until you turn your hand further than this. 0 turns it off, and the top is always."),
+            Knob::Laser => ("Laser length", "How far the beam reaches towards what you're pointing at before it fades out. 0 hides it."),
+            Knob::Cursor => ("Cursor size", "The size of the mouse pointer at the end of your laser."),
+            Knob::Buzz => ("Vibration", "How strongly the controllers buzz when you point at, press or grab things. 0 turns it off."),
+            Knob::KeyOpacity => ("Opacity", "How solid the keyboard is. Lower lets you see through it."),
+            Knob::Sound => ("Key sound", "How loud the click is when you press a key. 0 turns it off."),
+            Knob::WristAngle => ("Twist range", "How close to facing you your wrist has to be for its menu to show. Higher makes it easier to open."),
+            Knob::Arc | Knob::Width | Knob::Opacity => return None,
+        },
+        Action::Flip(switch) => match switch {
+            Switch::BlockGame => ("Block game input while pointing", "Stops the game reacting to a controller while it's pointing at a screen, menu or keyboard."),
+            Switch::RightWrist => ("Wear on right hand", "Puts the wrist menu on your right wrist instead of your left, in its usual place."),
+            Switch::WristWhileHidden => ("Show when screens are hidden", "Lets you open the wrist menu while your screens are hidden."),
+            Switch::WristTimer => ("Show time in VR", "Shows how long SteamVR has been running, next to the clock."),
+            Switch::BarText => ("Text on buttons", "Names the buttons on each screen's bar. Off leaves just icons, which name themselves when you point at one for a second."),
+            Switch::Has(part) => (describe(part).1, match part {
+                Part::Curve => "Has a slider for how much the screen bends.",
+                Part::Wrap => "Curves the screen to match how far away it is, so every part of it is the same distance from you.",
+                Part::Opacity => "Has a slider for how solid the screen is.",
+                Part::Face => "Turns the screen towards you, and levels it, without moving it.",
+                Part::Source => "Picks which monitor or window the screen shows.",
+                Part::Pin => "Keeps the screen up when you hide the others. You can't click on it until they're back.",
+                Part::Keyboard => "Opens and closes the keyboard.",
+                Part::Close => "Removes the screen.",
+            }),
+            Switch::Keyboard | Switch::FullBar => return None,
+        },
+        Action::Arrange(_) => ("Order", "Drag up or down to move this button. The top one is furthest left on the bar."),
+        _ => return None,
+    })
+}
+
 /// A list of pages down the left, and what's on the open one beside it. Every control keeps its place in the list this
-/// gives, wherever it's moved to on the page, so a hand that's dragging one keeps hold of it.
-pub fn panel(s: &Settings) -> Vec<Item> {
+/// gives, wherever it's moved to on the page, so a hand that's dragging one keeps hold of it. `about` is what to explain
+/// underneath.
+pub fn panel(s: &Settings, about: Option<Action>) -> Vec<Item> {
     const GAP: f32 = 8.0;
     const TALL: f32 = 78.0;
     let mut items = vec![words([PANEL_EDGE + SLIDER_INSET, PANEL_EDGE, PAGES - SLIDER_INSET, 76.0], "Settings", Look::Title)];
@@ -492,7 +548,7 @@ pub fn panel(s: &Settings) -> Vec<Item> {
         Page::Moving => {
             level(&mut y, "Glide", Knob::Glide);
             level(&mut y, "Keep level", Knob::Level);
-            level(&mut y, "Face me", Knob::Face);
+            level(&mut y, "Keep facing me", Knob::Face);
         }
         Page::Pointing => {
             level(&mut y, "Laser length", Knob::Laser);
@@ -509,7 +565,7 @@ pub fn panel(s: &Settings) -> Vec<Item> {
     let switches: &[(&str, Switch)] = match s.page {
         Page::Moving | Page::Keyboard => &[],
         Page::Pointing => &[("Block game input while pointing", Switch::BlockGame)],
-        Page::Wrist => &[("On right hand", Switch::RightWrist), ("With screens hidden", Switch::WristWhileHidden), ("Show time in VR", Switch::WristTimer)],
+        Page::Wrist => &[("Wear on right hand", Switch::RightWrist), ("Show when screens are hidden", Switch::WristWhileHidden), ("Show time in VR", Switch::WristTimer)],
         Page::Bar => &[("Text on buttons", Switch::BarText)],
     };
     for (text, switch) in switches {
@@ -525,6 +581,10 @@ pub fn panel(s: &Settings) -> Vec<Item> {
         items.push(Item { action: Some(Action::Arrange(part)), ..words([x, y, HANDLE, TALL], &format!("Move {name}"), Look::Handle) });
         let rest = [x + HANDLE + GAP, y, COLUMN - HANDLE - GAP, TALL];
         items.push(Item { action: Some(Action::Flip(Switch::Has(part))), ..words(rest, name, Look::Check { icon, on }) });
+    }
+    if let Some((name, text)) = about.and_then(explain) {
+        let rect = [PANEL_EDGE + SLIDER_INSET, PANEL.1 as f32 - ABOUT, PANEL.0 as f32 - (PANEL_EDGE + SLIDER_INSET) * 2.0, ABOUT - PANEL_EDGE];
+        items.push(Item { value: text.into(), ..words(rect, name, Look::About) });
     }
     items
 }
@@ -618,7 +678,7 @@ mod tests {
     #[test]
     fn everything_fits_and_nothing_overlaps() {
         let s = Settings::default();
-        let pages = Page::ALL.map(|p| (PANEL, panel(&on_page(p))));
+        let pages = Page::ALL.map(|p| (PANEL, panel(&on_page(p), Some(Action::Set(Knob::Glide)))));
         let rest = [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false))];
         for (size, items) in rest.into_iter().chain(pages) {
             for (i, a) in items.iter().enumerate() {
@@ -670,7 +730,7 @@ mod tests {
     #[test]
     fn dragging_a_handle_moves_its_row() {
         let mut s = on_page(Page::Bar);
-        let mut m = ready(PANEL, panel(&s));
+        let mut m = ready(PANEL, panel(&s, None));
         let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
         let (wrap, close) = (find(&m, "Move Wrap around me"), find(&m, "Move Close"));
         let spot = |m: &Menu, i: usize, down: f32| at(m, i, 0.5).map(|p| p + Vec2::new(0.0, down / m.size.1));
@@ -686,7 +746,7 @@ mod tests {
         for (rows, to) in [(0.7, 2), (2.1, 3), (50.0, 7), (-50.0, 0), (0.0, 1), (3.0, 4)] {
             assert_eq!(m.step([below(rows), None], [true, false]), [Event::Arrange(0, Part::Wrap, to)]);
             s.arrange(Part::Wrap, to);
-            m.set(panel(&s));
+            m.set(panel(&s, None));
             assert_eq!(s.bar[to].0, Part::Wrap);
             assert!(m.step([below(rows), None], [true, false]).is_empty(), "settled");
         }
@@ -700,7 +760,7 @@ mod tests {
 
     #[test]
     fn ticking_a_control_is_a_click() {
-        let mut m = ready(PANEL, panel(&on_page(Page::Bar)));
+        let mut m = ready(PANEL, panel(&on_page(Page::Bar), None));
         let pin = m.items.iter().position(|i| i.text == "Pin").unwrap();
         let events = m.step([at(&m, pin, 0.5), None], [true, false]);
         assert!(events.contains(&Event::Click(Action::Flip(Switch::Has(Part::Pin)))));
@@ -708,10 +768,41 @@ mod tests {
 
     #[test]
     fn every_setting_is_on_one_page() {
-        let all: Vec<Action> = Page::ALL.into_iter().flat_map(|p| panel(&on_page(p))).filter_map(|i| i.action).filter(|a| !matches!(a, Action::Page(_))).collect();
+        let all: Vec<Action> = Page::ALL.into_iter().flat_map(|p| panel(&on_page(p), None)).filter_map(|i| i.action).filter(|a| !matches!(a, Action::Page(_))).collect();
         assert!(all.iter().enumerate().all(|(i, a)| !all[..i].contains(a)), "none twice");
         // Sliders, switches, then a handle and a checkbox for each of the bar's controls.
         assert_eq!(all.len(), 9 + 5 + Part::ALL.len() * 2);
+    }
+
+    #[test]
+    fn every_setting_is_explained_by_its_own_name() {
+        for i in Page::ALL.into_iter().flat_map(|p| panel(&on_page(p), None)) {
+            let Some(action) = i.action.filter(|a| !matches!(a, Action::Page(_))) else { continue };
+            let (name, _) = explain(action).unwrap_or_else(|| panic!("{} isn't explained", i.text));
+            assert!(name == i.text || i.look == Look::Handle, "{name} is called {}", i.text);
+        }
+    }
+
+    #[test]
+    fn explanations_stay_until_something_else_is_pointed_at() {
+        let s = on_page(Page::Moving);
+        let mut m = ready(PANEL, panel(&s, None));
+        let spot = |m: &Menu, text: &str| at(m, m.items.iter().position(|i| i.text == text).unwrap(), 0.5);
+        let (glide, level, page) = (spot(&m, "Glide"), spot(&m, "Keep level"), spot(&m, "Pointing"));
+        let mut go = |p: Option<Vec2>, down: bool| {
+            m.step([p, None], [down, false]);
+            m.set(panel(&s, m.about));
+            m.items.last().filter(|i| i.look == Look::About).map(|i| i.text.clone())
+        };
+        assert_eq!(go(None, false), None);
+        for p in [glide, None, page] {
+            assert_eq!(go(p, false).as_deref(), Some("Glide"));
+        }
+        assert_eq!(go(level, false).as_deref(), Some("Keep level"));
+        assert_eq!(go(level, true).as_deref(), Some("Keep level"));
+        assert_eq!(go(glide, true).as_deref(), Some("Keep level"), "still dragging that one");
+        go(page, false);
+        assert_eq!(go(page, true), None, "a new page starts without one");
     }
 
     #[test]
@@ -719,13 +810,13 @@ mod tests {
         let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
         for (page, held) in [(Page::Moving, "Glide"), (Page::Bar, "Move Pin")] {
             for hand in 0..2 {
-                let mut m = ready(PANEL, panel(&on_page(page)));
+                let mut m = ready(PANEL, panel(&on_page(page), None));
                 let both = |a, b| if hand == 0 { [a, b] } else { [b, a] };
                 let (thing, to) = (at(&m, find(&m, held), 0.5), at(&m, find(&m, "Pointing"), 0.5));
                 m.step(both(thing, to), [hand == 0, hand == 1]);
                 assert!(m.holding(hand));
                 assert!(m.step(both(thing, to), [true; 2]).contains(&Event::Click(Action::Page(Page::Pointing))));
-                m.set(panel(&on_page(Page::Pointing)));
+                m.set(panel(&on_page(Page::Pointing), None));
                 let far = thing.map(|p| p + Vec2::new(0.1, 0.0));
                 let events = m.step(both(far, to), [true; 2]);
                 assert!(!m.holding(hand) && events.iter().all(|e| matches!(e, Event::Hover(_))), "{events:?}");

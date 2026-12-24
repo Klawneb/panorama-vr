@@ -63,6 +63,8 @@ pub struct Kit {
     right: IDWriteTextFormat,
     word: IDWriteTextFormat,
     small: IDWriteTextFormat,
+    /// Explanations, which can take several lines.
+    about: IDWriteTextFormat,
     /// Under the icons on tall buttons.
     caption: IDWriteTextFormat,
     title: IDWriteTextFormat,
@@ -103,6 +105,9 @@ impl Kit {
             let left = font(34.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?;
             let trim = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() };
             left.SetTrimming(&trim, &fonts.CreateEllipsisTrimmingSign(&left)?)?;
+            let about = font(26.0, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            about.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            about.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
             Ok(Rc::new(Kit {
                 device: device.clone(),
                 brush: context.CreateSolidColorBrush(&color(TEXT), None)?,
@@ -113,6 +118,7 @@ impl Kit {
                 right: font(34.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
                 word: font(28.0, bold, centre)?,
                 small: font(26.0, normal, centre)?,
+                about,
                 caption: font(22.0, bold, centre)?,
                 title: font(44.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 date: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
@@ -459,6 +465,11 @@ impl Painter {
                     Look::Clock => p.text(&item.text, &p.clock, rect, TEXT),
                     Look::Date => p.text(&item.text, &p.date, rect, DIM),
                     Look::Title => p.text(&item.text, &p.title, rect, TEXT),
+                    Look::About => {
+                        p.tile([x, y, w, LINE], 0.0, EDGE);
+                        p.text(&item.text, &p.left, [x, y + 12.0, w, 44.0], TEXT);
+                        p.text(&item.value, &p.about, [x, y + 58.0, w, h - 58.0], DIM);
+                    }
                     Look::Page { icon, lit } => {
                         // Only the open one has a tile, so they don't look like more settings.
                         let (fill, ink) = match () {
