@@ -2,7 +2,7 @@
 
 Panorama is a lightweight desktop overlay for SteamVR on Windows 11. It displays monitors and individual application windows as curved, repositionable screens inside any SteamVR application, with laser pointer input and a full virtual keyboard.
 
-It is a native Rust application built directly on the Windows and OpenVR APIs, with no game engine or embedded browser.
+It is designed to leave system resources to the game: **about 65 MB of RAM and under 2% of a single CPU core** while displaying a monitor. Panorama is a single native process, written in Rust directly on the Windows and OpenVR APIs, with no game engine or embedded browser.
 
 **[Download the latest release](../../releases/latest)**
 
@@ -10,6 +10,7 @@ It is a native Rust application built directly on the Windows and OpenVR APIs, w
 
 ## Features
 
+- Low resource usage, with a download under 1 MB (see [Performance](#performance))
 - Multiple simultaneous screens, each showing a monitor or a single window
 - Curvature, size and opacity set per screen, with automatic curvature based on viewing distance
 - Direct manipulation: screens can be moved and resized at any time, with adjustable smoothing and auto-levelling
@@ -19,6 +20,22 @@ It is a native Rust application built directly on the Windows and OpenVR APIs, w
 - Pinned screens, which remain visible while the others are hidden
 - Optional blocking of game input while pointing at a screen
 - Persistent layout, restored relative to the user's position and heading
+
+## Performance
+
+Typical usage while displaying one monitor, with no interaction:
+
+| Resource | Usage |
+|---|---|
+| Memory | About 65 MB |
+| CPU | 1 to 2% of one core |
+| GPU | Under 0.5% |
+| Video memory | About 125 MB |
+| Processes | 1 |
+
+Measured with [`tools/compare.ps1`](tools/compare.ps1) on a Ryzen 7 9800X3D and GeForce RTX 5080, over 22 to 30 second samples. Usage varies with hardware, the number of screens and how often their content changes, and CPU usage is higher while pointing or typing.
+
+Hidden screens are not captured, and controller polling drops to about 30 Hz when nothing is being pointed at or held.
 
 ## Requirements
 
@@ -99,7 +116,6 @@ Settings are available from the wrist menu, and most are also in the desktop win
 
 - **Capture** uses Windows.Graphics.Capture. Frames stay on the GPU: each is copied into a ring of shared Direct3D 11 textures and submitted to the SteamVR compositor as an OpenVR overlay.
 - **Capture is independent of input.** New frames are submitted as they arrive, on a separate thread from controller handling.
-- **Idle cost is kept low.** Hidden screens are not captured, and controller polling drops to about 30 Hz when nothing is being pointed at or held.
 - **The interface** is drawn with Direct2D and DirectWrite.
 - **Input** is sent to Windows through `SendInput`, and controllers are read through SteamVR Input.
 
