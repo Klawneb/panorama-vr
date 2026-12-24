@@ -104,6 +104,32 @@ impl Part {
     }
 }
 
+/// The parts of the settings panel, one of which shows at a time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    Moving,
+    Pointing,
+    Keyboard,
+    Wrist,
+    Bar,
+}
+
+impl Page {
+    /// From top to bottom.
+    pub const ALL: [Page; 5] = [Page::Moving, Page::Pointing, Page::Keyboard, Page::Wrist, Page::Bar];
+
+    /// What it's called in the settings file.
+    fn key(self) -> &'static str {
+        match self {
+            Page::Moving => "moving",
+            Page::Pointing => "pointing",
+            Page::Keyboard => "keyboard",
+            Page::Wrist => "wrist",
+            Page::Bar => "bar",
+        }
+    }
+}
+
 /// Reads names in order, with a minus before those that are turned off. Any it doesn't mention, such as those that are
 /// new since it was written, go after whichever they start out after.
 fn read_parts(text: &str) -> [(Part, bool); Part::ALL.len()] {
@@ -201,6 +227,8 @@ pub struct Settings {
     pub wrist_width: f32,
     /// On the left controller. Mirrored when worn on the right.
     pub wrist_place: Pose,
+    /// The part of the settings panel that was last open.
+    pub page: Page,
 }
 
 impl Default for Settings {
@@ -232,6 +260,7 @@ impl Default for Settings {
                 pos: Vec3::new(-0.0911, -0.0438, 0.1207),
                 rot: Quat::from_xyzw(0.7115, -0.5598, -0.3697, -0.2090).normalize(),
             },
+            page: Page::Moving,
         }
     }
 }
@@ -324,6 +353,10 @@ impl Settings {
             }
             if key.trim() == "bar_controls" {
                 s.bar = read_parts(value);
+                continue;
+            }
+            if key.trim() == "settings_page" {
+                s.page = Page::ALL.into_iter().find(|p| p.key() == value.trim()).unwrap_or(s.page);
                 continue;
             }
             let n: Vec<f32> = value.split_whitespace().filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
@@ -432,6 +465,7 @@ impl Settings {
             t += &format!("{key} = {value}\n");
         }
         t += &format!("bar_controls = {}\n", self.bar.map(|(p, on)| format!("{}{}", if on { "" } else { "-" }, p.key())).join(" "));
+        t += &format!("settings_page = {}\n", self.page.key());
         t += &format!("wrist_place = {}\n", pose(&self.wrist_place));
         if let Some(Pose { pos: p, rot: r }) = &self.keyboard_place {
             t += &format!("keyboard_position = {} {} {}\nkeyboard_rotation = {} {} {} {}\n", p.x, p.y, p.z, r.x, r.y, r.z, r.w);
@@ -477,6 +511,7 @@ mod tests {
             wrist_angle: 50.0,
             wrist_width: 0.3,
             wrist_place: place(0.05),
+            page: Page::Wrist,
         };
         let t = Settings::parse(&s.text());
         assert!(close(&t.wrist_place, &s.wrist_place) && close(&t.keyboard_place.unwrap(), &s.keyboard_place.unwrap()));
@@ -557,7 +592,7 @@ mod tests {
 
     #[test]
     fn damaged_settings_fall_back_to_defaults() {
-        assert_eq!(Settings::parse("glide = NaN\nlaser =\nscreen = 1 2 3\nkeyboard_rotation = 0 0 0 0\nwrist_place = 1 1 1 0 0 0 0\njunk"), Settings::default());
+        assert_eq!(Settings::parse("glide = NaN\nlaser =\nscreen = 1 2 3\nkeyboard_rotation = 0 0 0 0\nwrist_place = 1 1 1 0 0 0 0\nsettings_page = 3\njunk"), Settings::default());
         assert_eq!(Settings::parse("wrist_angle = 9000").wrist_angle, 90.0);
         let s = Settings::parse("screen_opacity = 1\nscreen = 1 0 1 0 0 0 -1 0 0 0 1\nscreen_opacity = 0");
         assert_eq!(s.screens[0].opacity, 0.1, "never invisible");

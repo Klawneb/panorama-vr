@@ -1,5 +1,5 @@
 //! Buttons, sliders and switches: what they are and how pointing at them works. No SteamVR or Windows calls.
-use crate::settings::{Knob, Part, SavedScreen, Settings, Switch};
+use crate::settings::{Knob, Page, Part, SavedScreen, Settings, Switch};
 use glam::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +16,8 @@ pub enum Action {
     /// Show one of them, by its place in the list.
     Choose(usize),
     Settings,
+    /// Go to another part of the settings.
+    Page(Page),
     /// Show or hide a slider beside the button. The menu sees to it.
     Pop(Knob),
     Wrap,
@@ -36,6 +38,7 @@ pub enum Icon {
     Curve,
     Wrap,
     Opacity,
+    Watch,
     /// An app's own, by the number `Kit::keep_picture` was given.
     Picture(usize),
 }
@@ -45,8 +48,8 @@ pub enum Look {
     Clock,
     Date,
     Title,
-    /// Over a group of settings.
-    Heading,
+    /// Goes to a part of the settings. Lit while that's showing.
+    Page { icon: Icon, lit: bool },
     /// The icon goes above the text on tall ones, and beside it on others.
     Button { icon: Icon, lit: bool },
     /// A button with only its icon. Its text shows beside it once it's been pointed at for a while.
@@ -262,6 +265,10 @@ impl Menu {
                         };
                     }
                 }
+                if matches!(item.action, Some(Action::Page(_))) {
+                    // Whatever the other hand has hold of is about to go.
+                    (self.held, self.drag) = ([None; 2], None);
+                }
                 self.held[hand] = over;
                 // They know what it does, so not until they come back to it.
                 self.rest[hand] = f32::NEG_INFINITY;
@@ -317,8 +324,11 @@ pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
 pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
 pub const WRIST: (u32, u32) = (710, 216);
-pub const PANEL: (u32, u32) = (1448, 1230);
+/// Tall enough for the longest page, which is the bar's controls.
+pub const PANEL: (u32, u32) = (1084, 794);
 const PANEL_EDGE: f32 = 14.0;
+/// How wide the list of pages is.
+const PAGES: f32 = 336.0;
 const COLUMN: f32 = 700.0;
 /// How wide the part of a row that drags it is.
 const HANDLE: f32 = 72.0;
@@ -451,53 +461,69 @@ pub fn bar(s: &Settings, screen: &SavedScreen, keyboard: bool, popup: Option<Kno
     items
 }
 
-/// In two columns. Every control keeps its place in the list this gives, wherever it's moved to on the panel, so a hand
-/// that's dragging one keeps hold of it.
+/// What a part of the settings is listed as.
+fn page_name(page: Page) -> (Icon, &'static str) {
+    match page {
+        Page::Moving => (Icon::Glyph('\u{E7C2}'), "Moving"),
+        Page::Pointing => (Icon::Glyph('\u{E8B0}'), "Pointing"),
+        Page::Keyboard => (KEYBOARD, "Keyboard"),
+        Page::Wrist => (Icon::Watch, "Wrist menu"),
+        Page::Bar => (MONITOR, "Screen controls"),
+    }
+}
+
+/// A list of pages down the left, and what's on the open one beside it. Every control keeps its place in the list this
+/// gives, wherever it's moved to on the page, so a hand that's dragging one keeps hold of it.
 pub fn panel(s: &Settings) -> Vec<Item> {
     const GAP: f32 = 8.0;
     const TALL: f32 = 78.0;
-    let mut items = vec![words([PANEL_EDGE + SLIDER_INSET, 14.0, 600.0, 76.0], "Settings", Look::Title)];
-    let heading = |items: &mut Vec<Item>, at: &mut Vec2, text| {
-        items.push(words([at.x + SLIDER_INSET, at.y, 600.0, 52.0], text, Look::Heading));
-        at.y += 52.0;
+    let mut items = vec![words([PANEL_EDGE + SLIDER_INSET, PANEL_EDGE, PAGES - SLIDER_INSET, 76.0], "Settings", Look::Title)];
+    for (i, page) in Page::ALL.into_iter().enumerate() {
+        let (icon, name) = page_name(page);
+        let rect = [PANEL_EDGE, PANEL_EDGE + (i + 1) as f32 * (TALL + GAP), PAGES, TALL];
+        items.push(Item { action: Some(Action::Page(page)), ..words(rect, name, Look::Page { icon, lit: page == s.page }) });
+    }
+    let (x, mut y) = (PANEL.0 as f32 - PANEL_EDGE - COLUMN, PANEL_EDGE);
+    let mut level = |y: &mut f32, text, knob| {
+        items.push(slider([x, *y, COLUMN, 90.0], text, knob, s.knob(knob)));
+        *y += 90.0 + GAP;
     };
-    let level = |items: &mut Vec<Item>, at: &mut Vec2, text, knob| {
-        items.push(slider([at.x, at.y, COLUMN, 90.0], text, knob, s.knob(knob)));
-        at.y += 90.0 + GAP;
+    match s.page {
+        Page::Moving => {
+            level(&mut y, "Glide", Knob::Glide);
+            level(&mut y, "Keep level", Knob::Level);
+            level(&mut y, "Face me", Knob::Face);
+        }
+        Page::Pointing => {
+            level(&mut y, "Laser length", Knob::Laser);
+            level(&mut y, "Cursor size", Knob::Cursor);
+            level(&mut y, "Vibration", Knob::Buzz);
+        }
+        Page::Keyboard => {
+            level(&mut y, "Opacity", Knob::KeyOpacity);
+            level(&mut y, "Key sound", Knob::Sound);
+        }
+        Page::Wrist => level(&mut y, "Twist range", Knob::WristAngle),
+        Page::Bar => {}
+    }
+    let switches: &[(&str, Switch)] = match s.page {
+        Page::Moving | Page::Keyboard => &[],
+        Page::Pointing => &[("Block game input while pointing", Switch::BlockGame)],
+        Page::Wrist => &[("On right hand", Switch::RightWrist), ("With screens hidden", Switch::WristWhileHidden), ("Show time in VR", Switch::WristTimer)],
+        Page::Bar => &[("Text on buttons", Switch::BarText)],
     };
-    let switch = |items: &mut Vec<Item>, at: &mut Vec2, text, switch| {
-        let look = Look::Switch(s.switch(switch));
-        items.push(Item { action: Some(Action::Flip(switch)), ..words([at.x, at.y, COLUMN, TALL], text, look) });
-        at.y += TALL + GAP;
-    };
-    let at = &mut Vec2::new(PANEL_EDGE, 90.0);
-    heading(&mut items, at, "Pointing and moving");
-    level(&mut items, at, "Glide", Knob::Glide);
-    level(&mut items, at, "Keep level", Knob::Level);
-    level(&mut items, at, "Face me", Knob::Face);
-    level(&mut items, at, "Laser length", Knob::Laser);
-    level(&mut items, at, "Cursor size", Knob::Cursor);
-    level(&mut items, at, "Vibration", Knob::Buzz);
-    switch(&mut items, at, "Block game input while pointing", Switch::BlockGame);
-    heading(&mut items, at, "Wrist menu");
-    level(&mut items, at, "Twist range", Knob::WristAngle);
-    switch(&mut items, at, "On right hand", Switch::RightWrist);
-    switch(&mut items, at, "With screens hidden", Switch::WristWhileHidden);
-    switch(&mut items, at, "Show time in VR", Switch::WristTimer);
-
-    let at = &mut Vec2::new(PANEL.0 as f32 - PANEL_EDGE - COLUMN, 90.0);
-    heading(&mut items, at, "Keyboard");
-    level(&mut items, at, "Opacity", Knob::KeyOpacity);
-    level(&mut items, at, "Key sound", Knob::Sound);
-    heading(&mut items, at, "Screen controls");
-    switch(&mut items, at, "Text on buttons", Switch::BarText);
-    for part in Part::ALL {
+    for (text, switch) in switches {
+        let look = Look::Switch(s.switch(*switch));
+        items.push(Item { action: Some(Action::Flip(*switch)), ..words([x, y, COLUMN, TALL], text, look) });
+        y += TALL + GAP;
+    }
+    for part in Part::ALL.into_iter().filter(|_| s.page == Page::Bar) {
         let (icon, name, _) = describe(part);
         let row = s.bar.iter().position(|b| b.0 == part).unwrap_or(0);
         let on = s.switch(Switch::Has(part));
-        let y = at.y + row as f32 * (TALL + GAP);
-        items.push(Item { action: Some(Action::Arrange(part)), ..words([at.x, y, HANDLE, TALL], &format!("Move {name}"), Look::Handle) });
-        let rest = [at.x + HANDLE + GAP, y, COLUMN - HANDLE - GAP, TALL];
+        let y = y + row as f32 * (TALL + GAP);
+        items.push(Item { action: Some(Action::Arrange(part)), ..words([x, y, HANDLE, TALL], &format!("Move {name}"), Look::Handle) });
+        let rest = [x + HANDLE + GAP, y, COLUMN - HANDLE - GAP, TALL];
         items.push(Item { action: Some(Action::Flip(Switch::Has(part))), ..words(rest, name, Look::Check { icon, on }) });
     }
     items
@@ -530,6 +556,9 @@ pub fn most_scroll(rows: usize) -> f32 {
 mod tests {
     use super::*;
 
+    fn on_page(page: Page) -> Settings {
+        Settings { page, ..Default::default() }
+    }
     fn with_text(bar_text: bool) -> Settings {
         Settings { bar_text, ..Default::default() }
     }
@@ -589,7 +618,9 @@ mod tests {
     #[test]
     fn everything_fits_and_nothing_overlaps() {
         let s = Settings::default();
-        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false)), (PANEL, panel(&s))] {
+        let pages = Page::ALL.map(|p| (PANEL, panel(&on_page(p))));
+        let rest = [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false))];
+        for (size, items) in rest.into_iter().chain(pages) {
             for (i, a) in items.iter().enumerate() {
                 let [x, y, w, h] = a.rect;
                 assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 as f32 && y + h <= size.1 as f32, "{}", a.text);
@@ -638,7 +669,7 @@ mod tests {
 
     #[test]
     fn dragging_a_handle_moves_its_row() {
-        let mut s = Settings::default();
+        let mut s = on_page(Page::Bar);
         let mut m = ready(PANEL, panel(&s));
         let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
         let (wrap, close) = (find(&m, "Move Wrap around me"), find(&m, "Move Close"));
@@ -669,10 +700,38 @@ mod tests {
 
     #[test]
     fn ticking_a_control_is_a_click() {
-        let mut m = ready(PANEL, panel(&Settings::default()));
+        let mut m = ready(PANEL, panel(&on_page(Page::Bar)));
         let pin = m.items.iter().position(|i| i.text == "Pin").unwrap();
         let events = m.step([at(&m, pin, 0.5), None], [true, false]);
         assert!(events.contains(&Event::Click(Action::Flip(Switch::Has(Part::Pin)))));
+    }
+
+    #[test]
+    fn every_setting_is_on_one_page() {
+        let all: Vec<Action> = Page::ALL.into_iter().flat_map(|p| panel(&on_page(p))).filter_map(|i| i.action).filter(|a| !matches!(a, Action::Page(_))).collect();
+        assert!(all.iter().enumerate().all(|(i, a)| !all[..i].contains(a)), "none twice");
+        // Sliders, switches, then a handle and a checkbox for each of the bar's controls.
+        assert_eq!(all.len(), 9 + 5 + Part::ALL.len() * 2);
+    }
+
+    #[test]
+    fn changing_page_takes_things_out_of_the_other_hand() {
+        let find = |m: &Menu, text: &str| m.items.iter().position(|i| i.text == text).unwrap();
+        for (page, held) in [(Page::Moving, "Glide"), (Page::Bar, "Move Pin")] {
+            for hand in 0..2 {
+                let mut m = ready(PANEL, panel(&on_page(page)));
+                let both = |a, b| if hand == 0 { [a, b] } else { [b, a] };
+                let (thing, to) = (at(&m, find(&m, held), 0.5), at(&m, find(&m, "Pointing"), 0.5));
+                m.step(both(thing, to), [hand == 0, hand == 1]);
+                assert!(m.holding(hand));
+                assert!(m.step(both(thing, to), [true; 2]).contains(&Event::Click(Action::Page(Page::Pointing))));
+                m.set(panel(&on_page(Page::Pointing)));
+                let far = thing.map(|p| p + Vec2::new(0.1, 0.0));
+                let events = m.step(both(far, to), [true; 2]);
+                assert!(!m.holding(hand) && events.iter().all(|e| matches!(e, Event::Hover(_))), "{events:?}");
+                assert!((0..m.items.len()).all(|i| !m.lifted(i)));
+            }
+        }
     }
 
     #[test]

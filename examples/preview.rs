@@ -1,5 +1,5 @@
 //! Draws the keyboard and menus to BMP files, to look at it without a headset.
-use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::{Knob, Part, SavedScreen, Settings}, window};
+use panorama::{board::*, capture::create_device, clock, keys, menu, paint::*, settings::{Knob, Page, Part, SavedScreen, Settings}, window};
 use windows::Win32::Graphics::Direct3D11::*;
 
 fn save(device: &ID3D11Device, texture: &ID3D11Texture2D, path: &str) -> windows::core::Result<()> {
@@ -92,6 +92,7 @@ fn main() -> windows::core::Result<()> {
         save(&device, &Painter::new(&kit, menu::BAR)?.menu(&m)?, &format!("{folder}/bar_{name}.bmp"))?;
     }
     let mut m = menu::Menu::new(menu::PANEL);
+    few.page = Page::Bar;
     m.set(menu::panel(&few));
     m.step([None; 2], [false; 2]);
     let [x, y, w, h] = m.items.iter().find(|i| i.text == "Move Pin").unwrap().rect;
@@ -99,6 +100,12 @@ fn main() -> windows::core::Result<()> {
         m.step([Some(glam::Vec2::new((x + w / 2.0) / m.size.0, (y + h / 2.0 + down) / m.size.1)), None], [true, false]);
     }
     save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_drag.bmp"))?;
+    for page in Page::ALL {
+        let mut m = menu::Menu::new(menu::PANEL);
+        m.set(menu::panel(&Settings { page, ..Default::default() }));
+        m.hover[0] = Some(2);
+        save(&device, &Painter::new(&kit, menu::PANEL)?.menu(&m)?, &format!("{folder}/settings_{}.bmp", format!("{page:?}").to_lowercase()))?;
+    }
     let (time, date) = clock::now();
     let settings = Settings { keyboard: true, ..Default::default() };
     // Whatever's open, to see real icons, but not what they're called.
@@ -115,7 +122,6 @@ fn main() -> windows::core::Result<()> {
         .collect();
     for (name, size, items) in [
         ("wrist", menu::WRIST, menu::wrist(&time, &date, &clock::in_vr(clock::vr_started().elapsed()), true, &settings, false)),
-        ("settings", menu::PANEL, menu::panel(&settings)),
         ("sources", menu::SOURCES, menu::sources(&sources, 0.0)),
         ("sources_end", menu::SOURCES, menu::sources(&sources, menu::most_scroll(sources.len()))),
     ] {

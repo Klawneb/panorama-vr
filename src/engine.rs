@@ -750,6 +750,11 @@ impl Engine {
             Action::Choose(n) => self.choose(n),
             Action::Settings if self.settings_open() => self.close_panel(),
             Action::Settings => self.open_panel(Sheet::Settings),
+            Action::Page(page) => {
+                self.settings.page = page;
+                self.save();
+                Ok(())
+            }
             Action::Wrap => {
                 let Some(head) = self.head() else { return Ok(()) };
                 let p = &self.screens[i].placement;
@@ -1395,11 +1400,19 @@ mod tests {
         e.press_wrist("Settings");
         e.raise_wrist(false);
         let p = e.panel.as_ref().expect("settings should be open").0.placement;
-        let items = menu::panel(&e.settings);
+        // Gives what's on a page after going to it
+        let turn = |e: &mut Engine, page: &str| {
+            let items = menu::panel(&e.settings);
+            e.aim_item(&p, menu::PANEL, &items, page, 0.5);
+            e.click();
+            menu::panel(&e.settings)
+        };
+        let items = turn(&mut e, "Pointing");
         e.aim_item(&p, menu::PANEL, &items, "Laser length", 0.3);
         e.click();
         assert!((e.settings.laser - 0.3).abs() < 0.02, "{}", e.settings.laser);
         // Choosing and moving the bar's controls
+        let items = turn(&mut e, "Screen controls");
         for on in [false, true] {
             e.aim_item(&p, menu::PANEL, &items, "Pin", 0.5);
             e.click();
@@ -1423,7 +1436,7 @@ mod tests {
         e.run_for(2);
         assert!(e.screens[0].bar.shown);
         e.panel.as_mut().unwrap().0.placement.pose = p.pose;
-        e.aim_item(&p, menu::PANEL, &items, "Laser length", 0.3);
+        e.aim_item(&p, menu::PANEL, &items, "Text on buttons", 0.3);
         let (tab, width) = typing::closer_place(&p, menu::PANEL.0 as f32 / menu::PANEL.1 as f32, menu::PANEL.0);
         e.aim(&Placement { pose: tab, width }, 1.0, 0.5, 0.5);
         e.click();

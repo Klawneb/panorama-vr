@@ -36,6 +36,7 @@ Priorities, in order: smooth capture, simple curve control, low RAM and CPU use.
 - The laser fades from the hand to nothing before the screen. The Laser slider sets how far it reaches, and 0 turns the beam off.
 - The laser ends in Windows' own mouse pointer, enlarged: whichever one Windows is showing, so it's a hand over links and a bar over text. The small one is left out of the picture meanwhile. Its tip is exactly where a click lands. Panorama's own menus have an arrow, or a hand over buttons. The Cursor size slider sets how big it is.
 - Everything in VR shares one look, set by the constants at the top of `src/paint.rs`: dark panels with a thin outline, rounded tiles, Windows' own icons, and green only for what's on or how much. Tabs grow out of the edge of what they belong to.
+- The settings in VR are split into pages, listed with icons down the left: Moving, Pointing, Keyboard, Wrist menu and Screen controls. The panel stays the same size on all of them, and the last one used is remembered.
 - Anything that's a matter of taste gets a setting with a good default.
 
 ## Steps

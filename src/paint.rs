@@ -65,8 +65,6 @@ pub struct Kit {
     small: IDWriteTextFormat,
     /// Under the icons on tall buttons.
     caption: IDWriteTextFormat,
-    /// Headings, over groups of settings.
-    head: IDWriteTextFormat,
     title: IDWriteTextFormat,
     date: IDWriteTextFormat,
     icon: IDWriteTextFormat,
@@ -116,7 +114,6 @@ impl Kit {
                 word: font(28.0, bold, centre)?,
                 small: font(26.0, normal, centre)?,
                 caption: font(22.0, bold, centre)?,
-                head: font(28.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 title: font(44.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 date: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
                 icon: face(icons, 32.0, normal, centre)?,
@@ -264,6 +261,21 @@ impl Kit {
                 for i in (0..12).filter(|i| (i / 3 + i % 3) % 2 == 0) {
                     self.tile([left + 17.6 + (i % 3) as f32 * 5.2, top + 2.8 + (i / 3) as f32 * 5.35, 5.2, 5.35], 0.0, ink);
                 }
+            }
+            // A wristwatch.
+            Icon::Watch => {
+                let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+                let rect = D2D_RECT_F { left: cx - 11.0, top: cy - 10.0, right: cx + 11.0, bottom: cy + 10.0 };
+                unsafe {
+                    self.brush.SetColor(&color(ink));
+                    self.context.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect, radiusX: 5.0, radiusY: 5.0 }, &self.brush, 2.8, None);
+                }
+                // The strap, then the hands.
+                for up in [-15.5, 15.5] {
+                    self.tile([cx - 6.0, cy + up - 3.5, 12.0, 7.0], 2.0, ink);
+                }
+                self.tile([cx - 1.3, cy - 5.5, 2.6, 7.0], 1.3, ink);
+                self.tile([cx - 1.3, cy - 1.1, 6.5, 2.6], 1.3, ink);
             }
             // A curved screen and someone in the middle of it, from above.
             Icon::Wrap => {
@@ -447,7 +459,21 @@ impl Painter {
                     Look::Clock => p.text(&item.text, &p.clock, rect, TEXT),
                     Look::Date => p.text(&item.text, &p.date, rect, DIM),
                     Look::Title => p.text(&item.text, &p.title, rect, TEXT),
-                    Look::Heading => p.text(&item.text, &p.head, rect, DIM),
+                    Look::Page { icon, lit } => {
+                        // Only the open one has a tile, so they don't look like more settings.
+                        let (fill, ink) = match () {
+                            _ if menu.is_down(i) => (Some(DOWN), DARK),
+                            _ if lit => (Some(LATCHED), TEXT),
+                            _ if hover => (Some(HOVER), TEXT),
+                            _ => (None, TEXT),
+                        };
+                        if let Some(fill) = fill {
+                            p.tile(rect, ROUND, fill);
+                        }
+                        let down = if matches!(icon, Icon::Glyph(_)) { 3.0 } else { 0.0 };
+                        p.icon(icon, false, [x + 16.0, y + down, 44.0, h], ink);
+                        p.text(&item.text, &p.left, [x + 72.0, y, w - 76.0, h], ink);
+                    }
                     Look::Button { icon, lit } | Look::Bare { icon, lit } | Look::Choice { icon, lit } => {
                         let (fill, ink) = match () {
                             _ if menu.is_down(i) => (DOWN, DARK),
