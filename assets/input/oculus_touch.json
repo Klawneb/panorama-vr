@@ -1,0 +1,170 @@
+{
+  "action_manifest_version": 1,
+  "app_key": "panorama.overlay",
+  "controller_type": "oculus_touch",
+  "category": "steamvr_input",
+  "name": "Panorama for Touch controllers",
+  "description": "",
+  "options": {},
+  "simulated_actions": [],
+  "alias_info": {},
+  "bindings": {
+    "/actions/main": {
+      "haptics": [
+        {
+          "output": "/actions/main/out/haptic",
+          "path": "/user/hand/left/output/haptic"
+        },
+        {
+          "output": "/actions/main/out/haptic",
+          "path": "/user/hand/right/output/haptic"
+        }
+      ],
+      "poses": [
+        {
+          "output": "/actions/main/in/pose",
+          "path": "/user/hand/left/pose/tip"
+        },
+        {
+          "output": "/actions/main/in/pose",
+          "path": "/user/hand/right/pose/tip"
+        }
+      ],
+      "sources": [
+        {
+          "path": "/user/hand/left/input/x",
+          "mode": "button",
+          "inputs": {
+            "double": {
+              "output": "/actions/main/in/toggle"
+            }
+          }
+        }
+      ]
+    },
+    "/actions/screen": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/grab"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.46",
+            "click_deactivate_threshold": "0.36"
+          }
+        },
+        {
+          "path": "/user/hand/left/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/screen/in/stick"
+            },
+            "click": {
+              "output": "/actions/screen/in/middleclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/y",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/rightclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/click"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.55",
+            "click_deactivate_threshold": "0.45"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/grab"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.46",
+            "click_deactivate_threshold": "0.36"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/joystick",
+          "mode": "joystick",
+          "inputs": {
+            "position": {
+              "output": "/actions/screen/in/stick"
+            },
+            "click": {
+              "output": "/actions/screen/in/middleclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/b",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/rightclick"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/type"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.3",
+            "click_deactivate_threshold": "0.2"
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/screen/in/type"
+            }
+          },
+          "parameters": {
+            "click_activate_threshold": "0.3",
+            "click_deactivate_threshold": "0.2"
+          }
+        }
+      ]
+    }
+  }
+}

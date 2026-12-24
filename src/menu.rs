@@ -1,0 +1,401 @@
+//! Buttons, sliders and switches: what they are and how pointing at them works. No SteamVR or Windows calls.
+use crate::settings::{Knob, Settings, Switch};
+use glam::Vec2;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    /// Show or hide everything that isn't pinned.
+    Toggle,
+    /// Put everything back in its place around the viewer.
+    Recenter,
+    /// Bring everything in front of the viewer, forgetting where it was.
+    Front,
+    AddScreen,
+    Settings,
+    Wrap,
+    Pin,
+    Close,
+    Set(Knob),
+    Flip(Switch),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Icon {
+    /// From Windows' icon font.
+    Glyph(char),
+    Wrap,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    Clock,
+    Date,
+    Title,
+    /// Over a group of settings.
+    Heading,
+    /// The icon goes above the text on tall ones, and beside it on others.
+    Button { icon: Icon, lit: bool, enabled: bool },
+    /// A tab that slides the rest of the menu away, with an arrow turned this many degrees from pointing down.
+    Arrow(f32),
+    /// 0 to 1.
+    Slider(f32),
+    Switch(bool),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    /// Left, top, width, height in pixels.
+    pub rect: [f32; 4],
+    pub text: String,
+    /// Shown on the right of sliders.
+    pub value: String,
+    pub look: Look,
+    pub action: Option<Action>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Event {
+    Hover(usize),
+    Press(usize),
+    Click(Action),
+    Slide(Knob, f32),
+}
+
+#[derive(Default)]
+pub struct Menu {
+    pub size: (f32, f32),
+    /// What everything but an arrow tab sits on: left, top, width and height. Outside it is see-through.
+    pub back: [f32; 4],
+    /// How far a menu with an arrow tab has slid out, 0 to 1.
+    pub out: f32,
+    pub items: Vec<Item>,
+    pub hover: [Option<usize>; 2],
+    /// The slider each hand is dragging, or the button it's holding down.
+    held: [Option<usize>; 2],
+    was: [bool; 2],
+    pub dirty: bool,
+}
+
+impl Menu {
+    pub fn new(size: (u32, u32)) -> Menu {
+        let size = (size.0 as f32, size.1 as f32);
+        Menu { size, back: [0.0, 0.0, size.0, size.1], was: [true; 2], dirty: true, ..Default::default() }
+    }
+
+    /// Call every frame. Only redraws when something is different.
+    pub fn set(&mut self, items: Vec<Item>) {
+        if items != self.items {
+            self.items = items;
+            self.dirty = true;
+        }
+    }
+
+    /// Whether a point, 0 to 1 across and down, is on the part that's there.
+    pub fn covers(&self, uv: Vec2) -> bool {
+        self.solid(uv * Vec2::from(self.size))
+    }
+
+    fn solid(&self, p: Vec2) -> bool {
+        // Whatever has slid off the edge is behind something else.
+        let there = p.cmpge(Vec2::ZERO).all() && p.cmplt(Vec2::from(self.size)).all();
+        there && (inside(self.back, p) || self.items.iter().any(|i| matches!(i.look, Look::Arrow(_)) && inside(i.rect, p)))
+    }
+
+    /// Call every frame for a menu that slides.
+    pub fn slide(&mut self, open: bool, dt: f32) {
+        let step = dt / SLIDE_SECONDS;
+        self.out = (self.out + if open { step } else { -step }).clamp(0.0, 1.0);
+    }
+
+    /// `out`, but starting and stopping gently.
+    pub fn eased(&self) -> f32 {
+        self.out * self.out * (3.0 - 2.0 * self.out)
+    }
+
+    pub fn holding(&self, hand: usize) -> bool {
+        self.held[hand].is_some()
+    }
+
+    pub fn is_down(&self, item: usize) -> bool {
+        self.held.contains(&Some(item))
+    }
+
+    fn at(&self, p: Vec2) -> Option<usize> {
+        if !self.solid(p) {
+            return None;
+        }
+        self.items.iter().position(|i| {
+            let live = i.action.is_some() && !matches!(i.look, Look::Button { enabled: false, .. });
+            live && inside(i.rect, p)
+        })
+    }
+
+    pub fn step(&mut self, aim: [Option<Vec2>; 2], trigger: [bool; 2]) -> Vec<Event> {
+        let mut out = Vec::new();
+        for hand in 0..2 {
+            let point = aim[hand].map(|uv| uv * Vec2::from(self.size));
+            let over = point.and_then(|p| self.at(p));
+            if over != self.hover[hand] {
+                self.hover[hand] = over;
+                self.dirty = true;
+                if over.is_some() {
+                    out.push(Event::Hover(hand));
+                }
+            }
+            let was = std::mem::replace(&mut self.was[hand], trigger[hand]);
+            if !trigger[hand] {
+                self.dirty |= self.held[hand].take().is_some();
+            } else if !was && over.is_some() {
+                self.held[hand] = over;
+                self.dirty = true;
+                out.push(Event::Press(hand));
+                let item = &self.items[over.unwrap()];
+                if !matches!(item.look, Look::Slider(_)) {
+                    out.extend(item.action.map(Event::Click));
+                }
+            }
+            let Some((item, p)) = self.held[hand].and_then(|i| self.items.get(i)).zip(point) else { continue };
+            if let (Look::Slider(now), Some(Action::Set(knob))) = (item.look, item.action) {
+                // Whole percents, so a slightly shaky hand doesn't make it flicker.
+                let to = ((p.x - item.rect[0] - SLIDER_INSET) / (item.rect[2] - SLIDER_INSET * 2.0)).clamp(0.0, 1.0);
+                let to = (to * 100.0).round() / 100.0;
+                if (to - now).abs() > 0.004 {
+                    let (low, high) = knob.range();
+                    out.push(Event::Slide(knob, low + (high - low) * to));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn cancel(&mut self) {
+        self.dirty |= self.hover != [None; 2] || self.held != [None; 2];
+        (self.hover, self.held, self.was) = ([None; 2], [None; 2], [true; 2]);
+    }
+}
+
+fn inside([x, y, w, h]: [f32; 4], p: Vec2) -> bool {
+    p.x >= x && p.x < x + w && p.y >= y && p.y < y + h
+}
+
+fn button(rect: [f32; 4], icon: Icon, text: &str, action: Action, lit: bool) -> Item {
+    Item { rect, text: text.into(), value: String::new(), look: Look::Button { icon, lit, enabled: true }, action: Some(action) }
+}
+
+fn words(rect: [f32; 4], text: &str, look: Look) -> Item {
+    Item { rect, text: text.into(), value: String::new(), look, action: None }
+}
+
+fn slider(rect: [f32; 4], text: &str, knob: Knob, v: f32) -> Item {
+    let (low, high) = knob.range();
+    Item { rect, text: text.into(), value: knob.show(v), look: Look::Slider((v - low) / (high - low)), action: Some(Action::Set(knob)) }
+}
+
+/// How far in from its ends a slider's line starts and stops.
+pub const SLIDER_INSET: f32 = 24.0;
+const KEYBOARD: Icon = Icon::Glyph('\u{E765}');
+
+pub const WRIST: (u32, u32) = (710, 216);
+pub const PANEL: (u32, u32) = (1000, 1294);
+pub const BAR: (u32, u32) = (1390, 178);
+const SLIDE_SECONDS: f32 = 0.2;
+/// Not drawn, as it has an arrow instead.
+pub const ARROW: &str = "Slide";
+
+pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Settings, panel_open: bool, can_add: bool) -> Vec<Item> {
+    // The date and the time in VR are stacked opposite the clock, or the date's there alone.
+    let timer = settings.wrist_timer;
+    let mut items = vec![words([28.0, 10.0, 340.0, 80.0], time, Look::Clock), words([376.0, 14.0, 306.0, if timer { 36.0 } else { 72.0 }], date, Look::Date)];
+    let (hide, show) = ((Icon::Glyph('\u{ED1A}'), "Hide"), (Icon::Glyph('\u{E890}'), "Show"));
+    let buttons = [
+        (if visible { hide } else { show }, Action::Toggle, false),
+        ((KEYBOARD, "Keyboard"), Action::Flip(Switch::Keyboard), visible && settings.keyboard),
+        ((Icon::Glyph('\u{E81D}'), "Recenter"), Action::Recenter, false),
+        ((Icon::Glyph('\u{E710}'), "Add screen"), Action::AddScreen, false),
+        ((Icon::Glyph('\u{E713}'), "Settings"), Action::Settings, visible && panel_open),
+    ];
+    for (i, ((icon, text), action, lit)) in buttons.into_iter().enumerate() {
+        items.push(button([14.0 + i as f32 * 138.0, 96.0, 130.0, 106.0], icon, text, action, lit));
+    }
+    if let Look::Button { enabled, .. } = &mut items[5].look {
+        *enabled = can_add;
+    }
+    if timer {
+        items.push(words([376.0, 50.0, 306.0, 36.0], in_vr, Look::Date));
+    }
+    items
+}
+
+/// The bar without its arrow tab. It's a drawer: shut, it's off the edge of the picture, behind the screen.
+/// `out` is how far it's open, 0 to 1.
+pub fn bar_back(out: f32, above: bool) -> [f32; 4] {
+    const TALL: f32 = 110.0;
+    // Far enough to take its outline with it.
+    let shut = (1.0 - out) * (TALL + 4.0);
+    [20.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, 1350.0, TALL]
+}
+
+pub fn bar(arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool) -> Vec<Item> {
+    let [left, top, _, tall] = bar_back(out, above);
+    let row = |x, w| [left + x, top + 12.0, w, tall - 24.0];
+    // On the side away from the screen, pointing the way it'll go.
+    let tab = [left + 600.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
+    let arrow = Look::Arrow((out + above as u8 as f32) * 180.0);
+    vec![
+        Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) },
+        slider(row(12.0, 336.0), "Curve", Knob::Arc, arc),
+        button(row(356.0, 344.0), Icon::Wrap, "Wrap around me", Action::Wrap, false),
+        button(row(708.0, 164.0), Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
+        button(row(880.0, 250.0), KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
+        button(row(1138.0, 200.0), Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
+    ]
+}
+
+pub fn panel(s: &Settings) -> Vec<Item> {
+    const EDGE: f32 = 14.0;
+    const GAP: f32 = 8.0;
+    let wide = PANEL.0 as f32 - EDGE * 2.0;
+    let mut items = vec![words([EDGE + SLIDER_INSET, 14.0, 600.0, 76.0], "Settings", Look::Title)];
+    let mut y = 90.0;
+    let heading = |items: &mut Vec<Item>, y: &mut f32, text| {
+        items.push(words([EDGE + SLIDER_INSET, *y, 600.0, 52.0], text, Look::Heading));
+        *y += 52.0;
+    };
+    let level = |items: &mut Vec<Item>, y: &mut f32, text, knob| {
+        items.push(slider([EDGE, *y, wide, 90.0], text, knob, s.knob(knob)));
+        *y += 90.0 + GAP;
+    };
+    // Side by side if there are two.
+    let switches = |items: &mut Vec<Item>, y: &mut f32, all: &[(&str, Switch)]| {
+        let w = (wide - GAP * (all.len() - 1) as f32) / all.len() as f32;
+        for (i, (text, switch)) in all.iter().enumerate() {
+            let rect = [EDGE + i as f32 * (w + GAP), *y, w, 78.0];
+            items.push(Item { action: Some(Action::Flip(*switch)), ..words(rect, text, Look::Switch(s.switch(*switch))) });
+        }
+        *y += 78.0 + GAP;
+    };
+    heading(&mut items, &mut y, "Pointing and moving");
+    level(&mut items, &mut y, "Glide", Knob::Glide);
+    level(&mut items, &mut y, "Keep level", Knob::Level);
+    level(&mut items, &mut y, "Laser length", Knob::Laser);
+    level(&mut items, &mut y, "Cursor size", Knob::Cursor);
+    level(&mut items, &mut y, "Vibration", Knob::Buzz);
+    switches(&mut items, &mut y, &[("Block game input while pointing", Switch::BlockGame)]);
+    heading(&mut items, &mut y, "Keyboard");
+    level(&mut items, &mut y, "Opacity", Knob::Opacity);
+    level(&mut items, &mut y, "Key sound", Knob::Sound);
+    heading(&mut items, &mut y, "Wrist menu");
+    level(&mut items, &mut y, "Twist range", Knob::WristAngle);
+    switches(&mut items, &mut y, &[("On right hand", Switch::RightWrist), ("With screens hidden", Switch::WristWhileHidden)]);
+    switches(&mut items, &mut y, &[("Show time in VR", Switch::WristTimer)]);
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(m: &Menu, i: usize, across: f32) -> Option<Vec2> {
+        let [x, y, w, h] = m.items[i].rect;
+        Some(Vec2::new((x + w * across) / m.size.0, (y + h / 2.0) / m.size.1))
+    }
+    fn ready(size: (u32, u32), items: Vec<Item>) -> Menu {
+        let mut m = Menu::new(size);
+        m.set(items);
+        m.step([None; 2], [false; 2]);
+        m
+    }
+
+    #[test]
+    fn everything_fits_and_nothing_overlaps() {
+        let s = Settings::default();
+        for (size, items) in [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false, true)), (BAR, bar(0.0, false, false, 1.0, false)), (BAR, bar(0.0, false, false, 1.0, true)), (PANEL, panel(&s))] {
+            for (i, a) in items.iter().enumerate() {
+                let [x, y, w, h] = a.rect;
+                assert!(x >= 0.0 && y >= 0.0 && x + w <= size.0 as f32 && y + h <= size.1 as f32, "{}", a.text);
+                for b in &items[i + 1..] {
+                    let [u, v, p, q] = b.rect;
+                    assert!(x + w <= u || u + p <= x || y + h <= v || v + q <= y, "{} overlaps {}", a.text, b.text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_button_clicks_once_per_press() {
+        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
+        let aim = [at(&m, 3, 0.5), None];
+        assert_eq!(m.step(aim, [true, false]), [Event::Hover(0), Event::Press(0), Event::Click(Action::Pin)]);
+        assert!(m.step(aim, [true, false]).is_empty());
+        m.step(aim, [false; 2]);
+        assert!(m.step(aim, [true, false]).contains(&Event::Click(Action::Pin)));
+    }
+
+    #[test]
+    fn trigger_held_before_arriving_does_nothing() {
+        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
+        m.step([None; 2], [true, false]);
+        assert_eq!(m.step([at(&m, 5, 0.5), None], [true, false]), [Event::Hover(0)]);
+    }
+
+    #[test]
+    fn sliders_follow_the_hand_even_past_their_ends() {
+        let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
+        assert!(m.step([at(&m, 1, 0.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 90.0)));
+        assert!(m.step([at(&m, 1, 1.5), None], [true, false]).contains(&Event::Slide(Knob::Arc, 180.0)));
+        assert!(m.holding(0));
+        m.step([None; 2], [false; 2]);
+        assert!(!m.holding(0));
+    }
+
+    #[test]
+    fn the_bar_slides_out_with_its_arrow_on_the_end() {
+        for above in [false, true] {
+            let mut m = Menu::new(BAR);
+            let set = |m: &mut Menu| {
+                m.back = bar_back(m.eased(), above);
+                m.set(bar(90.0, false, false, m.eased(), above));
+            };
+            set(&mut m);
+            m.step([None; 2], [false; 2]);
+            let (arrow, curve) = (at(&m, 0, 0.5), at(&m, 1, 0.5));
+            assert!(m.covers(arrow.unwrap()) && !m.covers(curve.unwrap()));
+            assert!(m.step([curve, None], [true, false]).is_empty(), "nothing to press while it's shut");
+            m.step([arrow, None], [false; 2]);
+            let flip = Event::Click(Action::Flip(Switch::FullBar));
+            assert_eq!(m.step([arrow, None], [true, false]), [Event::Press(0), flip]);
+            for part in [2.0, 1.0] {
+                m.slide(true, SLIDE_SECONDS / part);
+                set(&mut m);
+                let clicks = m.step([arrow, None], [true, false]);
+                assert!(!clicks.iter().any(|e| matches!(e, Event::Click(_))), "still held as things slide past");
+            }
+            assert!(m.out == 1.0 && m.covers(at(&m, 1, 0.5).unwrap()));
+            // Now on the far side of the bar from the screen.
+            let (now, row) = (at(&m, 0, 0.5).unwrap(), at(&m, 1, 0.5).unwrap());
+            assert!(if above { now.y < row.y } else { now.y > row.y });
+            m.step([Some(now), None], [false; 2]);
+            assert!(m.step([Some(now), None], [true, false]).contains(&flip));
+            m.dirty = false;
+            m.slide(true, 0.01);
+            set(&mut m);
+            assert!(!m.dirty, "not redrawn once it's done");
+        }
+    }
+
+    #[test]
+    fn disabled_buttons_ignore_you() {
+        let mut m = ready(WRIST, wrist("", "", "", true, &Settings::default(), false, false));
+        assert!(m.step([at(&m, 5, 0.5), None], [true, false]).is_empty());
+    }
+
+    #[test]
+    fn unchanged_contents_are_not_redrawn() {
+        let mut m = ready(BAR, bar(10.0, false, false, 1.0, false));
+        m.dirty = false;
+        m.set(bar(10.0, false, false, 1.0, false));
+        assert!(!m.dirty);
+        m.set(bar(10.0, true, false, 1.0, false));
+        assert!(m.dirty);
+    }
+}

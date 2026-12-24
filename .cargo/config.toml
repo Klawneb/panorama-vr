@@ -1,0 +1,4 @@
+# Builds the Visual C++ runtime into the exe, so it runs on PCs that don't have it.
+# tools/package.ps1 repeats this, because the flags it sets replace these.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

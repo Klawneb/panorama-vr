@@ -1,0 +1,80 @@
+# Panorama
+
+A lightweight SteamVR desktop overlay for Windows 11, made to replace XSOverlay for personal use.
+
+Priorities, in order: smooth capture, simple curve control, low RAM and CPU use.
+
+## Decisions
+
+- Native Rust, with no game engine or embedded browser.
+- Whole monitors first, several at once if wanted. Single windows later.
+- Every screen has its own curve that stays put when it moves. "Wrap around me" matches the curve to the viewer's distance.
+- Grip grabs at any time, with no edit mode. Trigger clicks, the stick pushes and pulls, grip plus trigger resizes.
+- Double-press X on the left controller shows or hides everything except pinned screens. Rebindable in SteamVR.
+- Capture stops while everything is hidden.
+- While nothing is pointed at or held, controllers are read about 30 times a second instead of every headset frame, because asking SteamVR is most of the CPU cost. The desktop picture has its own thread and keeps its full rate.
+- The keyboard opens and closes with the screens, and whether it was open is remembered. The wrist menu or a screen's bar opens it, and a tab on its top edge closes it. The bar and tab only appear while pointing nearby. No space on the keyboard itself goes to anything but keys.
+- The keyboard is a full one without the number pad: F keys, Insert to Page Down, and arrows in their usual shape. It follows whichever layout Windows is using.
+- The keyboard must react instantly: keys highlight on hover and fire on trigger-down, with sound and haptics, using both lasers. Compact layout.
+- The wrist menu has the time, the date, how long SteamVR has been running (which can be turned off) and a few buttons. It's fixed to a spot on the left controller (or the right, as a setting), which can be moved by gripping it with the other hand. It only shows while the wrist is twisted to turn that spot towards the viewer's head. Only rotation around the forearm counts, and not where they're looking, so it can be used from the corner of an eye or lying down. How much twist is a setting. It works while screens are hidden, which can be turned off.
+- Each screen has a small arrow tab on its bottom edge. Pressing it slides a bar of controls out from behind the screen like a drawer, with the arrow on its end, which spins round to show it goes back. It curves with the screen. Which way it was left is remembered. When the keyboard is in the way, it comes out of the top edge instead.
+- Pinned screens stay up when the rest are hidden, but can't be clicked until everything is shown again. Recenter moves them; opening doesn't.
+- Each monitor can be on one screen. Only the screen last pointed at or clicked moves the mouse.
+- Blocking game input while pointing at a screen is a setting, off by default.
+- Not included: media controls, battery levels, notifications, saved layouts, browser, speech-to-text. Screen positions are remembered relative to the viewer's head and the way they've turned, and restored that way on every open. Looking up or down never moves them. Lying on one side turns the layout to match.
+
+- A held screen moves like it has a little weight: it eases in and out, never overshoots, and finishes gliding after release. The Glide slider sets how long that takes.
+- A held screen or keyboard stays level until it's rolled past a few degrees, then eases out to match the hand. The Keep level slider sets how many, and 0 turns it off. Something left at an angle keeps it when it's next picked up. "Level" follows the head when that's tilted a long way, for lying on one side.
+- The laser fades from the hand to nothing before the screen. The Laser slider sets how far it reaches, and 0 turns the beam off.
+- The laser ends in Windows' own mouse pointer, enlarged: whichever one Windows is showing, so it's a hand over links and a bar over text. The small one is left out of the picture meanwhile. Its tip is exactly where a click lands. Panorama's own menus have an arrow, or a hand over buttons. The Cursor size slider sets how big it is.
+- Everything in VR shares one look, set by the constants at the top of `src/paint.rs`: dark panels with a thin outline, rounded tiles, Windows' own icons, and green only for what's on or how much. Tabs grow out of the edge of what they belong to.
+- Anything that's a matter of taste gets a setting with a good default.
+
+## Steps
+
+1. One curved monitor with measured frame timing (done)
+2. Grab, resize, laser mouse, show/hide (done)
+3. Keyboard (done)
+4. Wrist menu, settings in VR, several screens, and a bar on each screen for curve, pin and close (built, needs trying in the headset)
+5. Single windows
+
+## Controls (Quest Touch)
+
+| Do this | With |
+|---|---|
+| Show or hide | Double-press X |
+| Click, drag | Trigger |
+| Right click | B, or Y on the left |
+| Middle click | Press the stick |
+| Scroll | Stick up or down |
+| Open the wrist menu | Twist the underside of your left wrist towards you |
+| Move a screen, menu or keyboard | Hold grip |
+| Push and pull | Either stick while holding grip |
+| Resize | Hold grip and trigger, move the hand forward or back |
+| Type | Trigger, with either hand. A lighter pull than clicking |
+| Shift, Ctrl, Alt, Win | Tap for the next key only, or hold while typing with the other hand |
+
+Change them in SteamVR's controller settings, under Panorama. Defaults are in `assets/input`. Settings are saved in `%APPDATA%\Panorama\settings.txt`, and errors and crashes in `log.txt` beside it.
+
+## Running
+
+Start SteamVR, then:
+
+    cargo run --release                         # main monitor; --monitor 2 for another
+    cargo run --release -- --bench 5            # capture timing only, no VR
+    cargo run --release --example vrcheck       # check pointing, cursor and bindings invisibly (add -- --pointing while Panorama is open)
+    cargo run --release -- --window             # just the settings window, no VR
+    cargo run --release --example costs         # CPU cost of each SteamVR call (--input takes over bindings, so not while Panorama is open)
+    cargo run --release --example preview -- FOLDER   # draw the keyboard and menus to files
+    cargo run --release -- --hidden             # the whole app with nothing visible, for measuring
+    cargo test                                  # add -- --include-ignored for a scripted, invisible run in SteamVR (needs openvr_api.dll on the PATH)
+    tools\compare.ps1                           # CPU, RAM and GPU cost of whichever overlay is running, kept in a table
+    cargo run --release --example pattern       # moving bar for judging smoothness; --fps 60
+
+## Sending it to someone
+
+    tools\package.ps1
+
+This makes `dist\Panorama-VERSION.zip`, with everything a tester needs. Raise `version` in `Cargo.toml` first, so the log says which build they have. Their instructions are in `tools/tester-readme.txt`. Only Touch controllers have default bindings.
+
+`vendor/openvr` holds Valve's OpenVR header and DLL under their own licence.

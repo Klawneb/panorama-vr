@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "minimum_required_version": 1,
+  "actions": [
+    { "name": "/actions/main/in/toggle", "type": "boolean", "requirement": "suggested" },
+    { "name": "/actions/main/in/pose", "type": "pose", "requirement": "mandatory" },
+    { "name": "/actions/main/out/haptic", "type": "vibration", "requirement": "optional" },
+    { "name": "/actions/screen/in/click", "type": "boolean", "requirement": "mandatory" },
+    { "name": "/actions/screen/in/type", "type": "boolean", "requirement": "suggested" },
+    { "name": "/actions/screen/in/rightclick", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/screen/in/middleclick", "type": "boolean", "requirement": "optional" },
+    { "name": "/actions/screen/in/grab", "type": "boolean", "requirement": "mandatory" },
+    { "name": "/actions/screen/in/stick", "type": "vector2", "requirement": "suggested" }
+  ],
+  "action_sets": [
+    { "name": "/actions/main", "usage": "leftright" },
+    { "name": "/actions/screen", "usage": "leftright" }
+  ],
+  "default_bindings": [{ "controller_type": "oculus_touch", "binding_url": "oculus_touch.json" }],
+  "localization": [{
+    "language_tag": "en_US",
+    "/actions/main": "Everywhere",
+    "/actions/main/in/toggle": "Show or hide screens",
+    "/actions/main/in/pose": "Laser",
+    "/actions/main/out/haptic": "Vibration",
+    "/actions/screen": "While screens are open",
+    "/actions/screen/in/click": "Click",
+    "/actions/screen/in/type": "Press a keyboard key",
+    "/actions/screen/in/rightclick": "Right click",
+    "/actions/screen/in/middleclick": "Middle click",
+    "/actions/screen/in/grab": "Grab screen",
+    "/actions/screen/in/stick": "Scroll, or push and pull while either hand grabs"
+  }]
+}
