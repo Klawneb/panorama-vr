@@ -354,7 +354,7 @@ impl Engine {
         }
         let mut hands = self.body.hands;
         share_sticks(&mut hands, holding);
-        let upright = Upright { up: vr::head_up(&head), within: self.settings.level };
+        let upright = self.upright(&head);
         let mut on: [Option<(Target, Option<Hit>)>; 2] = [None; 2];
         for i in 0..2 {
             let Some(pose) = hands[i].pose else { continue };
@@ -755,6 +755,14 @@ impl Engine {
                 let arc = vr::wrap_arc(p.width, head.pos.distance(p.pose.pos)).min(MAX_ARC);
                 self.set_on(Knob::Arc, arc, i)
             }
+            Action::Face => {
+                let Some(head) = self.head() else { return Ok(()) };
+                let upright = self.upright(&head);
+                let s = &mut self.screens[i];
+                // Saved once it's there.
+                s.interaction.face(upright, &s.placement);
+                Ok(())
+            }
             Action::Pin => {
                 self.settings.screens[i].pinned ^= true;
                 self.save();
@@ -811,6 +819,7 @@ impl Engine {
                 movers.for_each(|m: &mut Interaction| m.glide_seconds = v);
             }
             Knob::Level => self.settings.level = v,
+            Knob::Face => self.settings.face = v,
             Knob::Laser => {
                 self.settings.laser = v;
                 return self.lasers.iter_mut().try_for_each(|l| l.set_reach(v));
@@ -825,6 +834,11 @@ impl Engine {
             Knob::WristAngle => self.settings.wrist_angle = v,
         }
         Ok(())
+    }
+
+    /// How held things keep themselves straight.
+    fn upright(&self, head: &Pose) -> Upright {
+        Upright { up: vr::head_up(head), within: self.settings.level, head: head.pos, facing: self.settings.face }
     }
 
     fn head(&self) -> Option<Pose> {
@@ -1328,6 +1342,16 @@ mod tests {
         e.body.hands[1].grab = false;
         e.body.hands[0] = Hand::default();
         e.run_for(90);
+
+        // Turning a crooked screen back to the viewer, from its bar
+        e.screens[0].placement.pose.rot = Quat::from_rotation_y(0.6);
+        e.aim_bar("Face me", 0.5);
+        e.click();
+        e.run_for(90);
+        let p = e.anchor.then(&e.settings.screens[0].place);
+        assert!((p.rot * Vec3::Z).dot((eyes - p.pos).normalize()) > 0.9999, "{p:?}");
+        let (p, aspect) = (e.screens[0].placement, e.screens[0].aspect());
+        e.aim(&p, aspect, 0.5, 0.5);
 
         // Wrist menu: only when it's turned to face them
         e.raise_wrist(true);

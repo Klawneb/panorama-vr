@@ -13,6 +13,8 @@ pub const GLIDE_RANGE: (f32, f32) = (0.05, 0.8);
 const TURN_FASTER: f32 = 1.25;
 /// Nobody means to leave a screen this few degrees crooked, so taking hold of it straightens it.
 const STRAIGHT_ENOUGH: f32 = 2.0;
+/// The top of the Face me slider, where held screens face the viewer however the hand turns them.
+pub const FACE_ALWAYS: f32 = 45.0;
 /// The cursor holds still this long after a press so double clicks land, unless the hand clearly moves away.
 const FREEZE_SECONDS: f32 = 0.29;
 const FREEZE_DISTANCE: f32 = 0.02;
@@ -210,6 +212,14 @@ impl Interaction {
         out
     }
 
+    /// Turns the screen to face the viewer where it is, unless a hand has it.
+    pub fn face(&mut self, upright: Upright, screen: &Placement) {
+        if !matches!(self.mode, Mode::Grab { .. }) {
+            let glide = self.glide.get_or_insert(Glide::at(screen.pose));
+            glide.target.rot = upright.facing_from(&glide.target);
+        }
+    }
+
     pub fn step(&mut self, dt: f32, hands: &[Hand; 2], upright: Upright, screen: &mut Placement) -> Vec<Effect> {
         let mut out = Vec::new();
         let was = self.was;
@@ -378,7 +388,7 @@ pub fn share_sticks(hands: &mut [Hand; 2], holding: [bool; 2]) {
 
 /// Where a screen is relative to the hand taking hold of it.
 fn hold(hand: &Pose, screen: &Pose, upright: Upright) -> Pose {
-    hand.to_local(&Pose { pos: screen.pos, rot: upright.unsettle(screen.rot) })
+    hand.to_local(&Pose { pos: screen.pos, rot: upright.unsettle(screen) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -404,51 +414,90 @@ fn grab(dt: f32, index: usize, hand: &Hand, mut offset: Pose, resize: Option<(Ve
         offset.pos.z = -to.clamp(MIN_DISTANCE.min(distance), MAX_DISTANCE.max(distance));
     }
     let target = pose.then(&offset);
-    *goal = Pose { pos: target.pos, rot: upright.settle(target.rot) };
+    *goal = Pose { pos: target.pos, rot: upright.settle(&target) };
     Mode::Grab { hand: index, offset, resize: None }
 }
 
-/// Keeps held screens from ending up slightly crooked.
+/// Keeps held screens from ending up slightly crooked, or not quite facing the viewer.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Upright {
     /// The direction they level themselves against. Zero leaves them as they are.
     pub up: Vec3,
     /// They're held level until rolled this many degrees. Under half a degree is off.
     pub within: f32,
+    /// Where the viewer's head is.
+    pub head: Vec3,
+    /// They're held facing the head until turned this many degrees away. Under half a degree is off, and `FACE_ALWAYS` never lets go.
+    pub facing: f32,
 }
 
 impl Upright {
-    /// How far `rot` is rolled from level, and how far it can roll before it shows. In radians.
-    fn roll(&self, rot: Quat) -> Option<(f32, f32)> {
+    /// How far `rot` is rolled from level in radians, and how much that means, 0 to 1.
+    fn tilt(&self, rot: Quat) -> (f32, f32) {
         let normal = rot * Vec3::Z;
         let level = self.up.cross(normal);
         // Facing straight up or down, "level" has no meaning, so the hold fades out on the way there.
-        let firm = ((level.length() - 0.3) / 0.3).min(1.0);
-        if self.within < 0.5 || firm <= 0.0 {
-            return None;
-        }
+        let firm = ((level.length() - 0.3) / 0.3).clamp(0.0, 1.0);
         let right = rot * Vec3::X;
-        Some((normal.dot(level.cross(right)).atan2(level.dot(right)), self.within.to_radians() * firm))
+        (normal.dot(level.cross(right)).atan2(level.dot(right)), firm)
     }
 
-    /// How a screen sits when the hand has turned it to `rot`.
-    fn settle(&self, rot: Quat) -> Quat {
-        self.roll(rot).map_or(rot, |(roll, within)| rolled(rot, ease_out_of_level(roll, within) - roll))
+    /// How far `rot` is rolled from level, and how far it can roll before it shows. In radians.
+    fn roll(&self, rot: Quat) -> Option<(f32, f32)> {
+        let (roll, firm) = self.tilt(rot);
+        (self.within >= 0.5 && firm > 0.0).then_some((roll, self.within.to_radians() * firm))
     }
 
-    /// The opposite: how the hand would have turned a screen that sits at `rot`, so that taking hold of it doesn't move it.
-    fn unsettle(&self, rot: Quat) -> Quat {
-        let Some((roll, within)) = self.roll(rot) else { return rot };
-        if roll.abs() < STRAIGHT_ENOUGH.to_radians() {
-            return rolled(rot, -roll);
-        }
-        let (mut low, mut high) = (0.0, roll.abs().max(within * 3.0));
-        for _ in 0..24 {
-            let mid = (low + high) / 2.0;
-            if ease_out_of_level(mid, within) < roll.abs() { low = mid } else { high = mid }
-        }
-        rolled(rot, high.copysign(roll) - roll)
+    /// How far a screen is turned away from the viewer in radians, and the way to turn it back.
+    fn away(&self, pose: &Pose) -> (f32, Vec3) {
+        let normal = pose.rot * Vec3::Z;
+        let to = (self.head - pose.pos).normalize_or(normal);
+        let axis = normal.cross(to);
+        // Facing exactly backwards, any way round will do.
+        (axis.length().atan2(normal.dot(to)), axis.try_normalize().unwrap_or(pose.rot * Vec3::Y))
     }
+
+    /// Facing the viewer from where it is, and level.
+    pub fn facing_from(&self, pose: &Pose) -> Quat {
+        let (away, axis) = self.away(pose);
+        let rot = turned(pose.rot, axis, away);
+        let (roll, firm) = self.tilt(rot);
+        rolled(rot, -roll * firm)
+    }
+
+    /// How a screen sits when the hand has put it at `held`.
+    fn settle(&self, held: &Pose) -> Quat {
+        if self.facing >= FACE_ALWAYS {
+            return self.facing_from(held);
+        }
+        let mut rot = held.rot;
+        if self.facing >= 0.5 {
+            let (away, axis) = self.away(held);
+            rot = turned(rot, axis, away - ease_out(away, self.facing.to_radians()));
+        }
+        self.roll(rot).map_or(rot, |(roll, within)| rolled(rot, ease_out(roll, within) - roll))
+    }
+
+    /// The opposite: how the hand would have turned a screen that sits like this, so that taking hold of it doesn't move it.
+    fn unsettle(&self, screen: &Pose) -> Quat {
+        let mut rot = screen.rot;
+        if let Some((roll, within)) = self.roll(rot) {
+            let to = if roll.abs() < STRAIGHT_ENOUGH.to_radians() { 0.0 } else { before_easing(roll, within) };
+            rot = rolled(rot, to - roll);
+        }
+        if self.facing >= 0.5 {
+            let (away, axis) = self.away(&Pose { rot, ..*screen });
+            let within = self.facing.to_radians();
+            // Closer than this it was most likely meant to face them, and they've moved a little since.
+            let to = if away < within / 2.0 { 0.0 } else { before_easing(away, within) };
+            rot = turned(rot, axis, away - to);
+        }
+        rot
+    }
+}
+
+fn turned(rot: Quat, axis: Vec3, by: f32) -> Quat {
+    (Quat::from_axis_angle(axis, by) * rot).normalize()
 }
 
 fn rolled(rot: Quat, by: f32) -> Quat {
@@ -456,13 +505,23 @@ fn rolled(rot: Quat, by: f32) -> Quat {
 }
 
 /// Nothing up to `within`, then gradually catches up with the hand by three times that.
-fn ease_out_of_level(roll: f32, within: f32) -> f32 {
-    let t = ((roll.abs() - within) / (within * 2.0)).clamp(0.0, 1.0);
+fn ease_out(angle: f32, within: f32) -> f32 {
+    let t = ((angle.abs() - within) / (within * 2.0)).clamp(0.0, 1.0);
     if t >= 1.0 {
-        return roll;
+        return angle;
     }
     // Starts still and arrives at the hand's own speed.
-    (within * t * t * (7.0 - 4.0 * t)).copysign(roll)
+    (within * t * t * (7.0 - 4.0 * t)).copysign(angle)
+}
+
+/// The opposite of `ease_out`.
+fn before_easing(angle: f32, within: f32) -> f32 {
+    let (mut low, mut high) = (0.0, angle.abs().max(within * 3.0));
+    for _ in 0..24 {
+        let mid = (low + high) / 2.0;
+        if ease_out(mid, within) < angle.abs() { low = mid } else { high = mid }
+    }
+    high.copysign(angle)
 }
 
 /// One Euro filter: steady when the hand is still, immediate when it moves.
@@ -510,7 +569,8 @@ mod tests {
     fn moves(e: &[Effect]) -> Vec<Effect> {
         e.iter().copied().filter(|e| matches!(e, Effect::Move(..))).collect()
     }
-    const KEEP: Upright = Upright { up: Vec3::Y, within: 10.0 };
+    const KEEP: Upright = Upright { up: Vec3::Y, within: 10.0, head: Vec3::ZERO, facing: 0.0 };
+    const FACE: Upright = Upright { head: Vec3::new(0.0, 1.5, 0.0), facing: 15.0, ..KEEP };
     const MID: Vec2 = Vec2::new(0.5, 0.5);
 
     #[test]
@@ -662,29 +722,112 @@ mod tests {
     fn degrees(rot: Quat) -> f32 {
         KEEP.roll(rot).unwrap().0.to_degrees()
     }
+    fn settle(upright: Upright, rot: Quat) -> Quat {
+        upright.settle(&Pose { rot, ..screen().pose })
+    }
+    /// Degrees from facing the viewer.
+    fn away(p: &Pose) -> f32 {
+        FACE.away(p).0.to_degrees()
+    }
+
+    #[test]
+    fn a_moved_screen_still_faces_the_viewer() {
+        let (mut i, mut s) = (Interaction::default(), screen());
+        let mut h = right(MID);
+        // Held low and to the side, pointing up at it.
+        let from = Vec3::new(0.25, 1.1, -0.2);
+        h[1].pose = Some(Pose { pos: from, rot: Quat::from_rotation_arc(Vec3::NEG_Z, (s.pose.pos - from).normalize()) });
+        i.step(DT, &h, FACE, &mut s);
+        h[1].grab = true;
+        i.step(DT, &h, FACE, &mut s);
+        // Swung round, moved and pushed away, all without meaning to turn it.
+        let p = h[1].pose.as_mut().unwrap();
+        (p.pos, p.rot) = (p.pos + Vec3::new(0.15, 0.1, 0.0), Quat::from_rotation_y(-0.7) * p.rot);
+        h[1].stick.y = 1.0;
+        (0..40).for_each(|_| drop(i.step(DT, &h, FACE, &mut s)));
+        h[1].stick.y = 0.0;
+        (0..120).for_each(|_| drop(i.step(DT, &h, FACE, &mut s)));
+        assert!(s.pose.pos.distance(screen().pose.pos) > 0.8, "{}", s.pose.pos);
+        assert!(away(&s.pose) < 0.1 && degrees(s.pose.rot).abs() < 0.1, "{} {}", away(&s.pose), degrees(s.pose.rot));
+    }
+
+    #[test]
+    fn turning_a_screen_far_enough_eases_it_away_from_the_viewer() {
+        for turn in [Quat::from_rotation_y as fn(f32) -> Quat, Quat::from_rotation_x] {
+            let all: Vec<f32> = (0..=600).map(|i| away(&Pose { rot: settle(FACE, turn((i as f32 / 10.0).to_radians())), ..screen().pose })).collect();
+            assert!(all[..=149].iter().all(|a| *a < 0.05) && (all[450] - 45.0).abs() < 0.1 && (all[600] - 60.0).abs() < 0.1);
+            assert!(all.windows(2).all(|w| (-0.05..0.25).contains(&(w[1] - w[0]))), "{all:?}");
+        }
+        let off = Upright { facing: 0.0, ..FACE };
+        assert!(settle(off, Quat::from_rotation_y(0.05)).angle_between(Quat::from_rotation_y(0.05)) < 1e-3);
+    }
+
+    #[test]
+    fn taking_hold_again_keeps_an_angle_that_was_meant() {
+        for deg in [-60.0f32, -20.0, 5.0, 10.0, 30.0] {
+            for turn in [Quat::from_rotation_y as fn(f32) -> Quat, Quat::from_rotation_x] {
+                let (mut i, mut s) = (Interaction::default(), screen());
+                s.pose.rot = turn(deg.to_radians()) * roll(15.0);
+                let was = s.pose.rot;
+                let mut h = right(MID);
+                i.step(DT, &h, FACE, &mut s);
+                h[1].grab = true;
+                (0..120).for_each(|_| drop(i.step(DT, &h, FACE, &mut s)));
+                if deg.abs() < 7.5 {
+                    assert!(away(&s.pose) < 0.1, "{deg} became {}", away(&s.pose));
+                } else {
+                    assert!(s.pose.rot.angle_between(was).to_degrees() < 0.2, "{deg} became {}", away(&s.pose));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn always_facing_ignores_the_wrist() {
+        let always = Upright { facing: FACE_ALWAYS, ..FACE };
+        for rot in [roll(70.0), Quat::from_rotation_y(2.0), Quat::from_rotation_x(-1.0) * roll(-40.0), Quat::from_rotation_y(std::f32::consts::PI)] {
+            assert!(settle(always, rot).angle_between(Quat::IDENTITY) < 2e-3, "{rot}");
+        }
+        // Straight overhead, or right on top of the viewer, is still a place.
+        for pos in [FACE.head + Vec3::Y, FACE.head] {
+            assert!(always.settle(&Pose { pos, rot: roll(10.0) }).is_normalized());
+        }
+    }
+
+    #[test]
+    fn asking_a_screen_to_face_you_turns_it_on_the_spot() {
+        let (mut i, mut s) = (Interaction::default(), screen());
+        s.pose = Pose { pos: Vec3::new(1.0, 2.2, -1.0), rot: Quat::from_rotation_y(0.5) * roll(25.0) };
+        let (pos, h) = (s.pose.pos, [Hand::default(); 2]);
+        // Whatever the sliders say.
+        i.face(Upright { within: 0.0, facing: 0.0, ..FACE }, &s);
+        let placed = (0..240).flat_map(|_| i.step(DT, &h, FACE, &mut s)).filter(|e| *e == Effect::Placed).count();
+        assert!(placed == 1 && s.pose.pos.distance(pos) < 1e-4);
+        assert!(away(&s.pose) < 0.1 && degrees(s.pose.rot).abs() < 0.1);
+    }
 
     #[test]
     fn small_rolls_stay_level_and_bigger_ones_ease_out() {
         for deg in [0.0, 4.0, -9.0] {
-            assert!(KEEP.settle(roll(deg)).angle_between(Quat::IDENTITY) < 1e-3);
+            assert!(settle(KEEP, roll(deg)).angle_between(Quat::IDENTITY) < 1e-3);
         }
         for deg in [30.0, 60.0, -75.0, 170.0] {
-            assert!(KEEP.settle(roll(deg)).angle_between(roll(deg)) < 1e-3);
+            assert!(settle(KEEP, roll(deg)).angle_between(roll(deg)) < 1e-3);
         }
         // Every tenth of a degree the hand turns moves the screen the same way, and never by a jump.
-        let all: Vec<f32> = (0..=500).map(|i| degrees(KEEP.settle(roll(i as f32 / 10.0)))).collect();
+        let all: Vec<f32> = (0..=500).map(|i| degrees(settle(KEEP, roll(i as f32 / 10.0)))).collect();
         assert!(all.windows(2).all(|w| (-0.01..0.22).contains(&(w[1] - w[0]))), "{all:?}");
         // Lying on your side, "level" follows the head instead.
         let lying = Upright { up: roll(90.0) * Vec3::Y, ..KEEP };
-        assert!(lying.settle(roll(84.0)).angle_between(roll(90.0)) < 1e-3);
+        assert!(settle(lying, roll(84.0)).angle_between(roll(90.0)) < 1e-3);
         let off = Upright { within: 0.0, ..KEEP };
-        assert_eq!(off.settle(roll(3.0)), roll(3.0));
+        assert_eq!(settle(off, roll(3.0)), roll(3.0));
     }
 
     #[test]
     fn levelling_fades_out_towards_facing_straight_up() {
         let tilted = |pitch: f32| Quat::from_rotation_x(pitch.to_radians()) * roll(8.0);
-        let left = |pitch: f32| KEEP.settle(tilted(pitch)).angle_between(tilted(pitch)).to_degrees();
+        let left = |pitch: f32| settle(KEEP, tilted(pitch)).angle_between(tilted(pitch)).to_degrees();
         assert!((left(40.0) - 8.0).abs() < 0.1 && left(85.0) < 1e-2);
         let all: Vec<f32> = (0..=900).map(|i| left(i as f32 / 10.0)).collect();
         assert!(all.windows(2).all(|w| (w[1] - w[0]).abs() < 0.3), "{all:?}");

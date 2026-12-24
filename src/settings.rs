@@ -1,5 +1,5 @@
 //! Everything that's remembered between runs.
-use crate::interact::{Pose, GLIDE_DEFAULT, GLIDE_RANGE, WIDTH_RANGE};
+use crate::interact::{Pose, FACE_ALWAYS, GLIDE_DEFAULT, GLIDE_RANGE, WIDTH_RANGE};
 use crate::board::SIZE;
 use crate::menu;
 use crate::typing;
@@ -19,6 +19,7 @@ pub enum Knob {
     Width,
     Glide,
     Level,
+    Face,
     Laser,
     Cursor,
     Opacity,
@@ -35,6 +36,7 @@ impl Knob {
             Knob::Width => WIDTH_RANGE,
             Knob::Glide => GLIDE_RANGE,
             Knob::Level => (0.0, 30.0),
+            Knob::Face => (0.0, FACE_ALWAYS),
             Knob::Laser | Knob::Sound | Knob::Buzz => (0.0, 1.0),
             Knob::Cursor => (0.5, 2.5),
             Knob::Opacity => (0.2, 1.0),
@@ -44,8 +46,9 @@ impl Knob {
 
     pub fn show(self, v: f32) -> String {
         match self {
-            Knob::Level if v < 0.5 => "Off".into(),
-            Knob::Arc | Knob::WristAngle | Knob::Level => format!("{v:.0}°"),
+            Knob::Level | Knob::Face if v < 0.5 => "Off".into(),
+            Knob::Face if v >= FACE_ALWAYS => "Always".into(),
+            Knob::Arc | Knob::WristAngle | Knob::Level | Knob::Face => format!("{v:.0}°"),
             Knob::Width => format!("{v:.2} m"),
             Knob::Glide => format!("{v:.2} s"),
             _ => format!("{:.0}%", v * 100.0),
@@ -93,6 +96,8 @@ pub struct Settings {
     pub glide: f32,
     /// Moved screens are held level until rolled this many degrees. 0 always follows the hand.
     pub level: f32,
+    /// Moved screens are held facing the viewer until turned this many degrees. 0 always follows the hand.
+    pub face: f32,
     /// How far along the laser it has faded to nothing. 1 reaches the screen, 0 turns the beam off.
     pub laser: f32,
     /// Size of the mouse pointer at the end of the laser. 1 is normal.
@@ -127,6 +132,7 @@ impl Default for Settings {
             screens: Vec::new(),
             glide: GLIDE_DEFAULT,
             level: 10.0,
+            face: 15.0,
             laser: 0.7,
             cursor: 1.0,
             block: false,
@@ -183,6 +189,7 @@ impl Settings {
             Knob::Arc | Knob::Width => 0.0,
             Knob::Glide => self.glide,
             Knob::Level => self.level,
+            Knob::Face => self.face,
             Knob::Laser => self.laser,
             Knob::Cursor => self.cursor,
             Knob::Opacity => self.opacity,
@@ -246,6 +253,7 @@ impl Settings {
                 }
                 ("glide", [v]) => s.glide = within(Knob::Glide, *v),
                 ("keep_level", [v]) => s.level = within(Knob::Level, *v),
+                ("face_me", [v]) => s.face = within(Knob::Face, *v),
                 ("laser", [v]) => s.laser = within(Knob::Laser, *v),
                 ("cursor_size", [v]) => s.cursor = within(Knob::Cursor, *v),
                 ("block_game_input", [v]) => s.block = *v != 0.0,
@@ -299,6 +307,7 @@ impl Settings {
         for (key, value) in [
             ("glide", self.glide),
             ("keep_level", self.level),
+            ("face_me", self.face),
             ("laser", self.laser),
             ("cursor_size", self.cursor),
             ("block_game_input", self.block as u8 as f32),
@@ -342,6 +351,7 @@ mod tests {
             ],
             glide: 0.4,
             level: 17.0,
+            face: 22.5,
             laser: 0.55,
             cursor: 1.4,
             block: true,

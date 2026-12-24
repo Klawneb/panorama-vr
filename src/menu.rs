@@ -17,6 +17,8 @@ pub enum Action {
     Choose(usize),
     Settings,
     Wrap,
+    /// Turn a screen to face the viewer.
+    Face,
     Pin,
     Close,
     Set(Knob),
@@ -208,7 +210,7 @@ pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
 pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
 pub const WRIST: (u32, u32) = (710, 216);
-pub const PANEL: (u32, u32) = (1000, 1294);
+pub const PANEL: (u32, u32) = (1000, 1392);
 /// As wide as the settings.
 pub const SOURCES: (u32, u32) = (1000, 880);
 /// The part of that which scrolls. Eight rows fit.
@@ -217,7 +219,7 @@ pub const LIST: [f32; 4] = [14.0, 90.0, 972.0, 776.0];
 const ROW: f32 = 98.0;
 /// How far the list goes for one notch of a mouse wheel.
 pub const NOTCH: f32 = 70.0;
-pub const BAR: (u32, u32) = (1598, 178);
+pub const BAR: (u32, u32) = (1806, 178);
 const SLIDE_SECONDS: f32 = 0.2;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
@@ -249,23 +251,24 @@ pub fn bar_back(out: f32, above: bool) -> [f32; 4] {
     const TALL: f32 = 110.0;
     // Far enough to take its outline with it.
     let shut = (1.0 - out) * (TALL + 4.0);
-    [20.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, 1558.0, TALL]
+    [20.0, if above { BAR.1 as f32 - TALL + shut } else { -shut }, 1766.0, TALL]
 }
 
 pub fn bar(arc: f32, pinned: bool, keyboard: bool, out: f32, above: bool) -> Vec<Item> {
     let [left, top, _, tall] = bar_back(out, above);
     let row = |x, w| [left + x, top + 12.0, w, tall - 24.0];
     // On the side away from the screen, pointing the way it'll go.
-    let tab = [left + 704.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
+    let tab = [left + 808.0, if above { top - 66.0 } else { top + tall }, 150.0, 66.0];
     let arrow = Look::Arrow((out + above as u8 as f32) * 180.0);
     vec![
         Item { action: Some(Action::Flip(Switch::FullBar)), ..words(tab, ARROW, arrow) },
         slider(row(12.0, 336.0), "Curve", Knob::Arc, arc),
         button(row(356.0, 344.0), Icon::Wrap, "Wrap around me", Action::Wrap, false),
-        button(row(708.0, 200.0), WINDOW, "Source", Action::Sources, false),
-        button(row(916.0, 164.0), Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
-        button(row(1088.0, 250.0), KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
-        button(row(1346.0, 200.0), Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
+        button(row(708.0, 200.0), Icon::Glyph('\u{E77B}'), "Face me", Action::Face, false),
+        button(row(916.0, 200.0), WINDOW, "Source", Action::Sources, false),
+        button(row(1124.0, 164.0), Icon::Glyph('\u{E718}'), "Pin", Action::Pin, pinned),
+        button(row(1296.0, 250.0), KEYBOARD, "Keyboard", Action::Flip(Switch::Keyboard), keyboard),
+        button(row(1554.0, 200.0), Icon::Glyph('\u{E711}'), "Close", Action::Close, false),
     ]
 }
 
@@ -295,6 +298,7 @@ pub fn panel(s: &Settings) -> Vec<Item> {
     heading(&mut items, &mut y, "Pointing and moving");
     level(&mut items, &mut y, "Glide", Knob::Glide);
     level(&mut items, &mut y, "Keep level", Knob::Level);
+    level(&mut items, &mut y, "Face me", Knob::Face);
     level(&mut items, &mut y, "Laser length", Knob::Laser);
     level(&mut items, &mut y, "Cursor size", Knob::Cursor);
     level(&mut items, &mut y, "Vibration", Knob::Buzz);
@@ -395,7 +399,7 @@ mod tests {
     #[test]
     fn a_button_clicks_once_per_press() {
         let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
-        let aim = [at(&m, 4, 0.5), None];
+        let aim = [at(&m, 5, 0.5), None];
         assert_eq!(m.step(aim, [true, false]), [Event::Hover(0), Event::Press(0), Event::Click(Action::Pin)]);
         assert!(m.step(aim, [true, false]).is_empty());
         m.step(aim, [false; 2]);
@@ -406,7 +410,7 @@ mod tests {
     fn trigger_held_before_arriving_does_nothing() {
         let mut m = ready(BAR, bar(0.0, false, false, 1.0, false));
         m.step([None; 2], [true, false]);
-        assert_eq!(m.step([at(&m, 5, 0.5), None], [true, false]), [Event::Hover(0)]);
+        assert_eq!(m.step([at(&m, 6, 0.5), None], [true, false]), [Event::Hover(0)]);
     }
 
     #[test]
