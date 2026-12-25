@@ -17,6 +17,7 @@ It is designed to leave system resources to the game: **about 65 MB of RAM and u
 - Mouse input from either controller: left, right and middle click, drag and scroll
 - Virtual keyboard with two-handed input, haptics and support for the active Windows keyboard layout
 - Wrist-mounted menu for common actions and in-headset settings
+- Optional CPU, GPU, RAM and VRAM usage on the wrist menu
 - Pinned screens, which remain visible while the others are hidden
 - Optional blocking of game input while pointing at a screen
 - Persistent layout, restored relative to the user's position and heading
@@ -79,9 +80,11 @@ Bindings can be changed in SteamVR's controller settings, under Panorama.
 
 ### Wrist menu
 
-<img src="docs/images/wrist-menu.png" width="480" alt="Wrist menu with the time, date, session length, and buttons for Hide, Keyboard, Recenter, Add screen and Settings">
+<img src="docs/images/wrist-menu.png" width="480" alt="Wrist menu with the time, date, session length, CPU, GPU, RAM and VRAM usage, and buttons for Hide, Keyboard, Recenter, Add screen and Settings">
 
 The wrist menu shows or hides screens, opens the keyboard, recenters the layout, adds screens and opens the settings. To reposition it, grip it with the opposite hand. It can also be assigned to the right wrist.
+
+CPU, GPU, RAM and VRAM usage can each be shown on it. They are off by default, and are turned on under **System usage** in the settings or in the desktop window. GPU and VRAM usage are for the graphics card that SteamVR uses.
 
 ### Screen toolbar
 
@@ -110,7 +113,7 @@ The keyboard follows the active Windows layout and accepts input from both contr
 
 <img src="docs/images/settings.png" width="480" alt="Settings panel, showing the page for selecting and ordering toolbar controls">
 
-Settings are available from the wrist menu, and most are also in the desktop window. They cover movement, pointing, the keyboard, the wrist menu and the screen toolbar. Pointing at a setting in VR displays a description of it.
+Settings are available from the wrist menu, and most are also in the desktop window. They cover movement, pointing, the keyboard, the wrist menu, system usage and the screen toolbar. Pointing at a setting in VR displays a description of it.
 
 ## Architecture
 

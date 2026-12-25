@@ -68,10 +68,36 @@ pub enum Switch {
     WristTime,
     WristDate,
     WristTimer,
+    /// Whether the wrist menu shows this.
+    Shows(Gauge),
     FullBar,
     BarText,
     /// Whether screens' bars have this control.
     Has(Part),
+}
+
+/// How much of the computer is in use, for the wrist menu to show.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gauge {
+    Cpu,
+    Gpu,
+    Ram,
+    Vram,
+}
+
+impl Gauge {
+    /// From left to right. Each one's number is its place in this.
+    pub const ALL: [Gauge; 4] = [Gauge::Cpu, Gauge::Gpu, Gauge::Ram, Gauge::Vram];
+
+    /// What it's called in the settings file.
+    fn key(self) -> &'static str {
+        match self {
+            Gauge::Cpu => "wrist_cpu",
+            Gauge::Gpu => "wrist_gpu",
+            Gauge::Ram => "wrist_ram",
+            Gauge::Vram => "wrist_vram",
+        }
+    }
 }
 
 /// The controls a screen's bar can have.
@@ -113,12 +139,13 @@ pub enum Page {
     Pointing,
     Keyboard,
     Wrist,
+    Usage,
     Bar,
 }
 
 impl Page {
     /// From top to bottom.
-    pub const ALL: [Page; 5] = [Page::Moving, Page::Pointing, Page::Keyboard, Page::Wrist, Page::Bar];
+    pub const ALL: [Page; 6] = [Page::Moving, Page::Pointing, Page::Keyboard, Page::Wrist, Page::Usage, Page::Bar];
 
     /// What it's called in the settings file.
     fn key(self) -> &'static str {
@@ -127,6 +154,7 @@ impl Page {
             Page::Pointing => "pointing",
             Page::Keyboard => "keyboard",
             Page::Wrist => "wrist",
+            Page::Usage => "usage",
             Page::Bar => "bar",
         }
     }
@@ -227,10 +255,12 @@ pub struct Settings {
     pub wrist_date: bool,
     /// Whether the wrist menu shows how long they've been in VR.
     pub wrist_timer: bool,
+    /// Which of `Gauge::ALL` the wrist menu shows.
+    pub gauges: [bool; Gauge::ALL.len()],
     /// The wrist menu shows once the wrist is twisted to within this many degrees of turning it towards you.
     pub wrist_angle: f32,
     pub wrist_width: f32,
-    /// On the left controller. Mirrored when worn on the right.
+    /// The middle of the menu without gauges, which go on top. On the left controller. Mirrored when worn on the right.
     pub wrist_place: Pose,
     /// The part of the settings panel that was last open.
     pub page: Page,
@@ -260,6 +290,7 @@ impl Default for Settings {
             wrist_time: true,
             wrist_date: true,
             wrist_timer: true,
+            gauges: [false; Gauge::ALL.len()],
             wrist_angle: 45.0,
             wrist_width: 0.169,
             // Where the user wore XSOverlay's menu: it takes a twist of the wrist to see it.
@@ -323,6 +354,7 @@ impl Settings {
             Switch::WristTime => self.wrist_time,
             Switch::WristDate => self.wrist_date,
             Switch::WristTimer => self.wrist_timer,
+            Switch::Shows(gauge) => self.gauges[gauge as usize],
             Switch::FullBar => self.full_bar,
             Switch::BarText => self.bar_text,
             Switch::Has(part) => self.bar.contains(&(part, true)),
@@ -366,6 +398,10 @@ impl Settings {
             }
             if key.trim() == "settings_page" {
                 s.page = Page::ALL.into_iter().find(|p| p.key() == value.trim()).unwrap_or(s.page);
+                continue;
+            }
+            if let Some(gauge) = Gauge::ALL.into_iter().find(|g| g.key() == key.trim()) {
+                s.gauges[gauge as usize] = value.trim() == "1";
                 continue;
             }
             let n: Vec<f32> = value.split_whitespace().filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
@@ -477,6 +513,9 @@ impl Settings {
         ] {
             t += &format!("{key} = {value}\n");
         }
+        for gauge in Gauge::ALL {
+            t += &format!("{} = {}\n", gauge.key(), self.gauges[gauge as usize] as u8);
+        }
         t += &format!("bar_controls = {}\n", self.bar.map(|(p, on)| format!("{}{}", if on { "" } else { "-" }, p.key())).join(" "));
         t += &format!("settings_page = {}\n", self.page.key());
         t += &format!("wrist_place = {}\n", pose(&self.wrist_place));
@@ -523,6 +562,7 @@ mod tests {
             wrist_time: false,
             wrist_date: false,
             wrist_timer: false,
+            gauges: [true, false, true, true],
             wrist_angle: 50.0,
             wrist_width: 0.3,
             wrist_place: place(0.05),

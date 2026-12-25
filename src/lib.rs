@@ -18,6 +18,7 @@ pub mod settings;
 pub mod sound;
 pub mod stats;
 pub mod typing;
+pub mod usage;
 pub mod vr;
 pub mod window;
 pub mod wrist;

@@ -67,6 +67,8 @@ pub struct Kit {
     about: IDWriteTextFormat,
     /// Under the icons on tall buttons.
     caption: IDWriteTextFormat,
+    /// The names of gauges.
+    label: IDWriteTextFormat,
     title: IDWriteTextFormat,
     date: IDWriteTextFormat,
     date_right: IDWriteTextFormat,
@@ -121,6 +123,7 @@ impl Kit {
                 small: font(26.0, normal, centre)?,
                 about,
                 caption: font(22.0, bold, centre)?,
+                label: font(22.0, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 title: font(44.0, bold, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 date: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 date_right: font(28.0, normal, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
@@ -466,6 +469,10 @@ impl Painter {
                     Look::Arrow(_) => {}
                     Look::Clock => p.text(&item.text, &p.clock, rect, TEXT),
                     Look::Date { right } => p.text(&item.text, if right { &p.date_right } else { &p.date }, rect, DIM),
+                    Look::Gauge => {
+                        p.text(&item.text, &p.label, [x, y, w, 28.0], DIM);
+                        p.text(&item.value, &p.date, [x, y + 28.0, w, h - 28.0], TEXT);
+                    }
                     Look::Title => p.text(&item.text, &p.title, rect, TEXT),
                     Look::About => {
                         p.tile([x, y, w, LINE], 0.0, EDGE);

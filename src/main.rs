@@ -3,7 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use panorama::engine::{Command, Engine, View};
 use panorama::menu::Action;
-use panorama::settings::{Knob, SavedScreen, Settings, Switch, MAX_ARC};
+use panorama::settings::{Gauge, Knob, SavedScreen, Settings, Switch, MAX_ARC};
 use panorama::{capture, log, monitor, stats, vr};
 use std::cell::{Cell, RefCell};
 use std::sync::mpsc::{channel, Sender};
@@ -42,7 +42,7 @@ const SLIDERS: [(PCWSTR, Knob, isize, isize, f32); 12] = [
     (w!("Vibration"), Knob::Buzz, 0, 100, 0.01),
     (w!("Wrist twist"), Knob::WristAngle, 15, 90, 1.0),
 ];
-const SWITCHES: [(PCWSTR, Switch); 8] = [
+const SWITCHES: [(PCWSTR, Switch); 12] = [
     (w!("Keyboard"), Switch::Keyboard),
     (w!("Block game input while pointing"), Switch::BlockGame),
     (w!("Wrist menu on right hand"), Switch::RightWrist),
@@ -50,6 +50,10 @@ const SWITCHES: [(PCWSTR, Switch); 8] = [
     (w!("Time on wrist menu"), Switch::WristTime),
     (w!("Date on wrist menu"), Switch::WristDate),
     (w!("Time in VR on wrist menu"), Switch::WristTimer),
+    (w!("CPU usage on wrist menu"), Switch::Shows(Gauge::Cpu)),
+    (w!("GPU usage on wrist menu"), Switch::Shows(Gauge::Gpu)),
+    (w!("RAM usage on wrist menu"), Switch::Shows(Gauge::Ram)),
+    (w!("VRAM usage on wrist menu"), Switch::Shows(Gauge::Vram)),
     (w!("Text on screen control buttons"), Switch::BarText),
 ];
 /// The engine changed something the window shows.
@@ -231,7 +235,7 @@ fn create_panel(commands: Sender<Command>, stats: Arc<Mutex<stats::Stats>>, view
             ..Default::default()
         });
         let window = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Panorama"), WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            CW_USEDEFAULT, CW_USEDEFAULT, 640, 720, None, None, Some(hinst), None)?;
+            CW_USEDEFAULT, CW_USEDEFAULT, 640, 792, None, None, Some(hinst), None)?;
         let font = GetStockObject(DEFAULT_GUI_FONT);
         let child = |class: PCWSTR, text: PCWSTR, style: i32, x: i32, y: i32, cx: i32, id: usize| -> windows::core::Result<HWND> {
             let h = CreateWindowExW(WINDOW_EX_STYLE(0), class, text, WS_CHILD | WS_VISIBLE | WINDOW_STYLE(style as u32), x, y, cx, 30,

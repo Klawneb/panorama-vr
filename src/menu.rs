@@ -1,5 +1,5 @@
 //! Buttons, sliders and switches: what they are and how pointing at them works. No SteamVR or Windows calls.
-use crate::settings::{Knob, Page, Part, SavedScreen, Settings, Switch};
+use crate::settings::{Gauge, Knob, Page, Part, SavedScreen, Settings, Switch};
 use glam::Vec2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +48,8 @@ pub enum Look {
     Clock,
     /// Smaller words beside the clock, or instead of it.
     Date { right: bool },
+    /// Something that's measured, with its value under its name.
+    Gauge,
     Title,
     /// What the setting that was last pointed at does. The setting's name is its text, and the rest is its value.
     About,
@@ -78,7 +80,7 @@ pub struct Item {
     /// Left, top, width, height in pixels.
     pub rect: [f32; 4],
     pub text: String,
-    /// Shown on the right of sliders, and under the name in explanations.
+    /// Shown on the right of sliders, and under the name in gauges and explanations.
     pub value: String,
     pub look: Look,
     pub action: Option<Action>,
@@ -339,7 +341,9 @@ const KEYBOARD: Icon = Icon::Glyph('\u{E765}');
 pub const MONITOR: Icon = Icon::Glyph('\u{E7F4}');
 pub const WINDOW: Icon = Icon::Glyph('\u{E737}');
 
-pub const WRIST: (u32, u32) = (710, 216);
+pub const WRIST: (u32, u32) = (710, 292);
+/// How much of the height of that is for gauges. It's see-through without any.
+pub const GAUGES: f32 = 76.0;
 /// Tall enough for the longest page, which is the bar's controls, and an explanation under it.
 pub const PANEL: (u32, u32) = (1084, 938);
 /// How much of the bottom of it is for that.
@@ -377,9 +381,14 @@ const POPUP_SECONDS: f32 = 1.0;
 /// Not drawn, as it has an arrow instead.
 pub const ARROW: &str = "Slide";
 
+/// How far down the wrist menu everything starts, which leaves out the space for gauges if there aren't any.
+fn above_gauges(s: &Settings) -> f32 {
+    if s.gauges.contains(&true) { 0.0 } else { GAUGES }
+}
+
 /// The part of the wrist menu that's there. It loses height from the top when there's less to show above the buttons.
 pub fn wrist_back(s: &Settings) -> [f32; 4] {
-    let top = match (s.wrist_time, s.wrist_date || s.wrist_timer) {
+    let top = above_gauges(s) + match (s.wrist_time, s.wrist_date || s.wrist_timer) {
         (true, _) => 0.0,
         (false, true) => 36.0,
         (false, false) => 82.0,
@@ -387,7 +396,8 @@ pub fn wrist_back(s: &Settings) -> [f32; 4] {
     [0.0, top, WRIST.0 as f32, WRIST.1 as f32 - top]
 }
 
-pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Settings, panel_open: bool) -> Vec<Item> {
+/// `usage` is what to show for each of `Gauge::ALL`.
+pub fn wrist(time: &str, date: &str, in_vr: &str, usage: &[String; Gauge::ALL.len()], visible: bool, settings: &Settings, panel_open: bool) -> Vec<Item> {
     let (hide, show) = ((Icon::Glyph('\u{ED1A}'), "Hide"), (Icon::Glyph('\u{E890}'), "Show"));
     let buttons = [
         (if visible { hide } else { show }, Action::Toggle, false),
@@ -399,23 +409,44 @@ pub fn wrist(time: &str, date: &str, in_vr: &str, visible: bool, settings: &Sett
     // Buttons come first, so they keep their places in the list whatever's shown above them.
     let mut items = Vec::new();
     for (i, ((icon, text), action, lit)) in buttons.into_iter().enumerate() {
-        items.push(button([14.0 + i as f32 * 138.0, 96.0, 130.0, 106.0], icon, text, action, lit));
+        items.push(button([14.0 + i as f32 * 138.0, GAUGES + 96.0, 130.0, 106.0], icon, text, action, lit));
     }
+    let top = above_gauges(settings);
     let small: Vec<&str> = [(settings.wrist_date, date), (settings.wrist_timer, in_vr)].into_iter().filter(|s| s.0).map(|s| s.1).collect();
     if settings.wrist_time {
-        items.push(words([28.0, 10.0, 340.0, 80.0], time, Look::Clock));
+        items.push(words([28.0, top + 10.0, 340.0, 80.0], time, Look::Clock));
         // Stacked opposite the clock, or level with it if there's only one.
         for (i, text) in small.iter().enumerate() {
             let (y, h) = if small.len() > 1 { (14.0 + i as f32 * 36.0, 36.0) } else { (14.0, 72.0) };
-            items.push(words([376.0, y, 306.0, h], text, Look::Date { right: true }));
+            items.push(words([376.0, top + y, 306.0, h], text, Look::Date { right: true }));
         }
     } else {
         // One at each end of a single line.
         for (i, text) in small.iter().enumerate() {
-            items.push(words([if i == 0 { 28.0 } else { 376.0 }, 48.0, 306.0, 40.0], text, Look::Date { right: i > 0 }));
+            items.push(words([if i == 0 { 28.0 } else { 376.0 }, top + 48.0, 306.0, 40.0], text, Look::Date { right: i > 0 }));
         }
     }
+    // Amounts are longer than percentages. Together they fill the width, however many there are.
+    let wide = |g: Gauge| if matches!(g, Gauge::Ram | Gauge::Vram) { 1.5 } else { 1.0 };
+    let shown = || Gauge::ALL.into_iter().filter(|g| settings.gauges[*g as usize]);
+    let (all, mut x) = (shown().map(wide).sum::<f32>(), 28.0);
+    for gauge in shown() {
+        let w = (WRIST.0 as f32 - 56.0) * wide(gauge) / all;
+        let (name, _, _) = gauge_name(gauge);
+        items.push(Item { value: usage[gauge as usize].clone(), ..words([x, 94.0, w, 68.0], name, Look::Gauge) });
+        x += w;
+    }
     items
+}
+
+/// What a gauge is called on the wrist menu and in the settings, and its explanation there.
+fn gauge_name(gauge: Gauge) -> (&'static str, &'static str, &'static str) {
+    match gauge {
+        Gauge::Cpu => ("CPU", "Show CPU usage", "Shows how busy the processor is, across all its cores, on the wrist menu."),
+        Gauge::Gpu => ("GPU", "Show GPU usage", "Shows how busy the graphics card that SteamVR uses is on the wrist menu."),
+        Gauge::Ram => ("RAM", "Show RAM usage", "Shows how much of the computer's memory is in use on the wrist menu."),
+        Gauge::Vram => ("VRAM", "Show VRAM usage", "Shows how much of the graphics card's own memory is in use on the wrist menu."),
+    }
 }
 
 /// What a control on a screen's bar looks like, and how wide it is with text.
@@ -506,6 +537,7 @@ fn page_name(page: Page) -> (Icon, &'static str) {
         Page::Pointing => (Icon::Glyph('\u{E8B0}'), "Pointing"),
         Page::Keyboard => (KEYBOARD, "Keyboard"),
         Page::Wrist => (Icon::Watch, "Wrist menu"),
+        Page::Usage => (Icon::Glyph('\u{E9D9}'), "System usage"),
         Page::Bar => (MONITOR, "Screen controls"),
     }
 }
@@ -532,6 +564,10 @@ fn explain(action: Action) -> Option<(&'static str, &'static str)> {
             Switch::WristTime => ("Show time", "Shows the time on the wrist menu."),
             Switch::WristDate => ("Show date", "Shows the day and date on the wrist menu."),
             Switch::WristTimer => ("Show time in VR", "Shows how long SteamVR has been running on the wrist menu."),
+            Switch::Shows(gauge) => {
+                let (_, name, text) = gauge_name(gauge);
+                (name, text)
+            }
             Switch::BarText => ("Text on buttons", "Names the buttons on each screen's bar. Off leaves just icons, which name themselves when you point at one for a second."),
             Switch::Has(part) => (describe(part).1, match part {
                 Part::Curve => "Has a slider for how much the screen bends.",
@@ -583,7 +619,7 @@ pub fn panel(s: &Settings, about: Option<Action>) -> Vec<Item> {
             level(&mut y, "Key sound", Knob::Sound);
         }
         Page::Wrist => level(&mut y, "Twist range", Knob::WristAngle),
-        Page::Bar => {}
+        Page::Usage | Page::Bar => {}
     }
     let switches: &[(&str, Switch)] = match s.page {
         Page::Moving | Page::Keyboard => &[],
@@ -595,6 +631,7 @@ pub fn panel(s: &Settings, about: Option<Action>) -> Vec<Item> {
             ("Show date", Switch::WristDate),
             ("Show time in VR", Switch::WristTimer),
         ],
+        Page::Usage => &Gauge::ALL.map(|g| (gauge_name(g).1, Switch::Shows(g))),
         Page::Bar => &[("Text on buttons", Switch::BarText)],
     };
     for (text, switch) in switches {
@@ -663,6 +700,10 @@ mod tests {
         bar(&with_text(text), &screen(arc, false), false, Some(Knob::Arc), 1.0, above)
     }
 
+    fn usage() -> [String; 4] {
+        ["23%", "87%", "38.2 / 64 GB", "10.4 / 16 GB"].map(String::from)
+    }
+
     fn choices(n: usize) -> Vec<(Icon, String, bool)> {
         (0..n).map(|i| (WINDOW, format!("Window {i}"), i == 0)).collect()
     }
@@ -708,7 +749,7 @@ mod tests {
     fn everything_fits_and_nothing_overlaps() {
         let s = Settings::default();
         let pages = Page::ALL.map(|p| (PANEL, panel(&on_page(p), Some(Action::Set(Knob::Glide)))));
-        let rest = [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false))];
+        let rest = [(WRIST, wrist("01:23", "Tue 22 Dec", "1h 5m in VR", &usage(), true, &s, false)), (SOURCES, sources(&choices(8), 0.0)), (BAR, full(0.0, false, 1.0, false, true)), (BAR, full(0.0, false, 1.0, true, true)), (BAR, full(0.0, false, 1.0, false, false))];
         for (size, items) in rest.into_iter().chain(pages) {
             for (i, a) in items.iter().enumerate() {
                 let [x, y, w, h] = a.rect;
@@ -724,12 +765,14 @@ mod tests {
     #[test]
     fn the_wrist_menu_shows_what_is_chosen() {
         let texts = ["01:23", "Tue 22 Dec", "1h 5m in VR"];
-        for n in 0..8 {
+        for n in 0..128 {
             let on = [n & 1 != 0, n & 2 != 0, n & 4 != 0];
-            let s = Settings { wrist_time: on[0], wrist_date: on[1], wrist_timer: on[2], ..Default::default() };
-            let items = wrist(texts[0], texts[1], texts[2], true, &s, false);
+            let s = Settings { wrist_time: on[0], wrist_date: on[1], wrist_timer: on[2], gauges: [8, 16, 32, 64].map(|bit| n & bit != 0), ..Default::default() };
+            let items = wrist(texts[0], texts[1], texts[2], &usage(), true, &s, false);
             assert_eq!(texts.map(|t| items.iter().any(|i| i.text == t)), on);
-            assert!(items[..5].iter().all(|i| i.action.is_some()) && items.len() == 5 + on.iter().filter(|o| **o).count());
+            assert_eq!(["CPU", "GPU", "RAM", "VRAM"].map(|t| items.iter().any(|i| i.text == t)), s.gauges);
+            assert!(items.iter().filter(|i| i.look == Look::Gauge).all(|i| usage().contains(&i.value)));
+            assert!(items[..5].iter().all(|i| i.action.is_some()) && items.len() == 5 + on.iter().chain(&s.gauges).filter(|o| **o).count());
             let [_, top, _, tall] = wrist_back(&s);
             assert_eq!(top + tall, WRIST.1 as f32);
             for (i, a) in items.iter().enumerate() {
@@ -822,7 +865,7 @@ mod tests {
         let all: Vec<Action> = Page::ALL.into_iter().flat_map(|p| panel(&on_page(p), None)).filter_map(|i| i.action).filter(|a| !matches!(a, Action::Page(_))).collect();
         assert!(all.iter().enumerate().all(|(i, a)| !all[..i].contains(a)), "none twice");
         // Sliders, switches, then a handle and a checkbox for each of the bar's controls.
-        assert_eq!(all.len(), 9 + 7 + Part::ALL.len() * 2);
+        assert_eq!(all.len(), 9 + 11 + Part::ALL.len() * 2);
     }
 
     #[test]

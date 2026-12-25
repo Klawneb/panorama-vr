@@ -14,6 +14,7 @@ use crate::screen::{self, Screen, Showing};
 use crate::settings::{Knob, SavedScreen, Settings, Switch, MAX_ARC, WRIST_WIDTHS};
 use crate::stats::{self, Stats};
 use crate::typing::{self, Feel, Typing};
+use crate::usage::{Meter, Watch};
 use crate::vr::{self, Result, Vr};
 use crate::window::{self, Image, Window};
 use crate::wrist;
@@ -151,6 +152,8 @@ pub struct Engine {
     /// Time, date, time in VR, and when they were read.
     clock: (String, String, String, i64),
     in_vr_since: Instant,
+    /// For the wrist menu's gauges, while it has any. Goes on while the menu's away, so it's up to date when looked at.
+    usage: Option<Watch>,
     stats: Arc<Mutex<Stats>>,
     settings: Settings,
     /// The viewer's position and heading when screens were last opened. Places are saved relative to it.
@@ -227,6 +230,7 @@ impl Engine {
             wrist_shows: false,
             clock: Default::default(),
             in_vr_since: clock::vr_started(),
+            usage: None,
             device,
             kit,
             stats,
@@ -243,6 +247,7 @@ impl Engine {
         };
         engine.set(Knob::Glide, engine.settings.glide)?;
         engine.reset_wrist();
+        engine.watch_usage();
         Ok(engine)
     }
 
@@ -303,6 +308,16 @@ impl Engine {
                 seen = self.view();
                 changed(seen.clone());
             }
+        }
+    }
+
+    /// Starts or stops reading what the wrist menu's gauges show.
+    fn watch_usage(&mut self) {
+        if !self.settings.gauges.contains(&true) {
+            self.usage = None;
+        } else if self.usage.is_none() {
+            let watch = Meter::new(&self.device).map_err(|e| e.to_string()).and_then(|m| Watch::new(m).map_err(|e| e.to_string()));
+            self.usage = watch.map_err(|e| crate::log::note(format!("Couldn't read system usage: {e}"))).ok();
         }
     }
 
@@ -573,7 +588,8 @@ impl Engine {
             self.clock = (time, date, clock::in_vr(self.in_vr_since.elapsed()), now);
         }
         self.wrist.menu.back = menu::wrist_back(&self.settings);
-        self.wrist.set(menu::wrist(&self.clock.0, &self.clock.1, &self.clock.2, self.visible, &self.settings, self.settings_open()))?;
+        let usage = self.usage.as_ref().map(Watch::texts).unwrap_or_default();
+        self.wrist.set(menu::wrist(&self.clock.0, &self.clock.1, &self.clock.2, &usage, self.visible, &self.settings, self.settings_open()))?;
         self.wrist.show()?;
         Ok(Some(pose))
     }
@@ -794,6 +810,10 @@ impl Engine {
             Switch::WristTime => self.settings.wrist_time = on,
             Switch::WristDate => self.settings.wrist_date = on,
             Switch::WristTimer => self.settings.wrist_timer = on,
+            Switch::Shows(gauge) => {
+                self.settings.gauges[gauge as usize] = on;
+                self.watch_usage();
+            }
             Switch::FullBar => self.settings.full_bar = on,
             Switch::BarText => self.settings.bar_text = on,
             Switch::Has(part) => self.settings.bar.iter_mut().filter(|b| b.0 == part).for_each(|b| b.1 = on),
@@ -872,16 +892,19 @@ impl Engine {
     /// Puts the menu where settings say, on whichever wrist they say.
     fn reset_wrist(&mut self) {
         let place = self.settings.wrist_place;
-        self.wrist.placement.pose = if self.settings.right_wrist { wrist::mirror(&place) } else { place };
+        let place = if self.settings.right_wrist { wrist::mirror(&place) } else { place };
         self.wrist.placement.width = self.settings.wrist_width;
+        self.wrist.placement.pose = wrist::whole(&place, self.settings.wrist_width);
         // Attached again when it next shows.
         self.wrist.device = None;
     }
 
     fn remember_wrist(&mut self) -> Result<()> {
         let p = &mut self.wrist.placement;
-        p.pose.pos = p.pose.pos.clamp_length_max(wrist::REACH);
-        self.settings.wrist_place = if self.settings.right_wrist { wrist::mirror(&p.pose) } else { p.pose };
+        let mut place = wrist::without_gauges(&p.pose, p.width);
+        place.pos = place.pos.clamp_length_max(wrist::REACH);
+        p.pose = wrist::whole(&place, p.width);
+        self.settings.wrist_place = if self.settings.right_wrist { wrist::mirror(&place) } else { place };
         self.settings.wrist_width = p.width;
         self.save();
         if self.wrist.device.is_some() { self.wrist.place() } else { Ok(()) }
@@ -1450,7 +1473,7 @@ mod tests {
         let before = e.settings.wrist_place.pos;
         let world = e.body.controllers[0].unwrap().1.then(&e.wrist.placement.pose);
         let p = Placement { pose: world, ..e.wrist.placement };
-        e.aim(&p, menu::WRIST.0 as f32 / menu::WRIST.1 as f32, 0.3, 0.2);
+        e.aim(&p, menu::WRIST.0 as f32 / menu::WRIST.1 as f32, 0.3, 0.4);
         e.body.hands[1].grab = true;
         e.run_for(2);
         e.body.hands[1].pose.as_mut().unwrap().pos.x += 0.05;

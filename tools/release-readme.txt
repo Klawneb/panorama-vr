@@ -39,6 +39,7 @@ Point at an icon for a second to see what it is.
 Under "Screen controls" in the wrist menu's settings, untick any you don't want. Drag them up or down by the
 dots to change their order.
 Point at any setting there to see what it does, at the bottom.
+To see CPU, GPU, RAM or VRAM use on the wrist menu, turn them on under "System usage" in its settings.
 If the wrist menu is hard to open, raise "Wrist twist" or press "Reset wrist menu" in the settings window.
 You can change the buttons in SteamVR's controller settings, under Panorama.
 

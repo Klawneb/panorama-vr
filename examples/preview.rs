@@ -113,6 +113,7 @@ fn main() -> windows::core::Result<()> {
         }
     }
     let (time, date) = clock::now();
+    let usage = ["23%", "100%", "38.2 / 64 GB", "10.4 / 16 GB"].map(String::from);
     let settings = Settings { keyboard: true, ..Default::default() };
     // Whatever's open, to see real icons, but not what they're called.
     let open = window::list();
@@ -127,7 +128,7 @@ fn main() -> windows::core::Result<()> {
         .map(|i| if i < 3 { (menu::MONITOR, format!("Monitor {i}"), i == 1) } else { (menu::Icon::Picture(i - 3), ["Notes", "A page with a title that goes on for much longer than there's room for - Browser"][i % 2].into(), false) })
         .collect();
     for (name, size, items) in [
-        ("wrist", menu::WRIST, menu::wrist(&time, &date, &clock::in_vr(clock::vr_started().elapsed()), true, &settings, false)),
+        ("wrist", menu::WRIST, menu::wrist(&time, &date, &clock::in_vr(clock::vr_started().elapsed()), &usage, true, &settings, false)),
         ("sources", menu::SOURCES, menu::sources(&sources, 0.0)),
         ("sources_end", menu::SOURCES, menu::sources(&sources, menu::most_scroll(sources.len()))),
     ] {
@@ -137,11 +138,11 @@ fn main() -> windows::core::Result<()> {
         save(&device, &Painter::new(&kit, size)?.menu(&m)?, &format!("{folder}/{name}.bmp"))?;
     }
     // Every mix of what the wrist menu can show.
-    for n in 0..8 {
-        let s = Settings { wrist_time: n & 1 != 0, wrist_date: n & 2 != 0, wrist_timer: n & 4 != 0, ..Default::default() };
+    for n in 0..128 {
+        let s = Settings { wrist_time: n & 1 != 0, wrist_date: n & 2 != 0, wrist_timer: n & 4 != 0, gauges: [8, 16, 32, 64].map(|bit| n & bit != 0), ..Default::default() };
         let mut m = menu::Menu::new(menu::WRIST);
         m.back = menu::wrist_back(&s);
-        m.set(menu::wrist(&time, &date, "1h 5m in VR", true, &s, false));
+        m.set(menu::wrist(&time, &date, "1h 5m in VR", &usage, true, &s, false));
         save(&device, &Painter::new(&kit, menu::WRIST)?.menu(&m)?, &format!("{folder}/wrist_{n}.bmp"))?;
     }
     Ok(())

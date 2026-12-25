@@ -1,5 +1,6 @@
 //! When the wrist menu shows. No SteamVR calls.
 use crate::interact::Pose;
+use crate::menu::{GAUGES, WRIST};
 use glam::{Quat, Vec3};
 
 /// Once showing, it takes this many more degrees to go away, so it can't flicker at the edge.
@@ -30,6 +31,21 @@ pub fn fade(alpha: f32, shows: bool, dt: f32) -> f32 {
 /// The same spot on the other wrist.
 pub fn mirror(p: &Pose) -> Pose {
     Pose { pos: Vec3::new(-p.pos.x, p.pos.y, p.pos.z), rot: Quat::from_xyzw(p.rot.x, -p.rot.y, -p.rot.z, p.rot.w) }
+}
+
+/// From where the menu without gauges is, which is what's saved, to where its whole picture is. That has space for them
+/// on top, so its middle is higher.
+pub fn whole(p: &Pose, width: f32) -> Pose {
+    Pose { pos: p.pos + rise(p, width), ..*p }
+}
+
+/// The other way.
+pub fn without_gauges(p: &Pose, width: f32) -> Pose {
+    Pose { pos: p.pos - rise(p, width), ..*p }
+}
+
+fn rise(p: &Pose, width: f32) -> Vec3 {
+    p.rot * Vec3::Y * (GAUGES / 2.0 * width / WRIST.0 as f32)
 }
 
 #[cfg(test)]
@@ -94,6 +110,16 @@ mod tests {
         }
         // Underside turned up: from much the same twist, whether the forearm is half or fully across the body.
         assert!([50.0, 70.0, 90.0].iter().all(|a| default_shows(*a, -50.0) && default_shows(*a, -90.0)));
+    }
+
+    #[test]
+    fn space_for_gauges_does_not_move_the_buttons() {
+        let s = Settings::default();
+        let whole_menu = whole(&s.wrist_place, s.wrist_width);
+        let bottom = |p: &Pose, tall: f32| p.pos - p.rot * Vec3::Y * (tall / 2.0 * s.wrist_width / WRIST.0 as f32);
+        let tall = WRIST.1 as f32;
+        assert!(bottom(&whole_menu, tall).distance(bottom(&s.wrist_place, tall - GAUGES)) < 1e-6);
+        assert!(without_gauges(&whole_menu, s.wrist_width).pos.distance(s.wrist_place.pos) < 1e-6);
     }
 
     #[test]
